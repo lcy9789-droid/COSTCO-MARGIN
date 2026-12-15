@@ -1,0 +1,421 @@
+"""코스트코 마진 헌터 - 필터링, 네이버 매칭, 마진 계산 및 HTTP API 통합 테스트."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from app import create_server  # noqa: E402
+from backend.costco_sources import SAMPLE_COSTCO_CATALOG, parse_bulk_costco_text  # noqa: E402
+from backend.filters import evaluate_product_eligibility  # noqa: E402
+from backend.margin import calculate_margin, generate_karrot_post  # noqa: E402
+from backend.matcher import match_best_naver_prices  # noqa: E402
+from backend.naver_client import parse_naver_search_html  # noqa: E402
+
+
+class TestFilterEngine(unittest.TestCase):
+    def test_perishable_products_are_excluded(self) -> None:
+        perishables = [
+            ("미국산 프라임 소고기 척아이롤 스테이크 2kg", "정육/축산", "chilled"),
+            ("노르웨이 생연어 필렛 1.5kg", "수산/해산물", "chilled"),
+            ("코스트코 패밀리 모둠 초밥 36입", "델리", "ambient"),
+            ("국내산 설향 생딸기 1kg", "청과/과일", "fresh"),
+            ("커클랜드 수플레 치즈케이크 1.3kg", "베이커리", "ambient"),
+            ("비비고 왕교자 만두 (냉동) 1.4kg", "식품", "frozen"),
+            ("국내산 삼겹살 구이용 1.8kg", "식품", "ambient"),
+            ("손질 고등어 자반 1.2kg", "식품", "ambient"),
+        ]
+        for name, cat, storage in perishables:
+            dec = evaluate_product_eligibility(name=name, category=cat, storage_type=storage)
+            self.assertFalse(dec.allowed, f"신선식품이 통과함: {name}")
+            self.assertEqual(dec.category_code, "PERISHABLE", f"분류 오류: {name} -> {dec}")
+
+    def test_non_food_false_positives_are_allowed(self) -> None:
+        safe_items = [
+            ("세타필 모이스처라이징 크림 550g x 2개", "뷰티/화장품"),
+            ("리쥬란 힐러 턴오버 연어 PDRN 앰플 30ml x 2개", "뷰티/화장품"),
+            ("나우푸드 밀크씨슬 실리마린 300mg 200캡슐", "건강기능식품"),
+            ("애플 에어팟 프로 2세대 USB-C", "소형가전"),
+            ("초즌푸드 100% 퓨어 아보카도 오일 1L", "상온식품/커피"),
+            ("커클랜드 알티지 오메가3 180캡슐", "건강기능식품"),
+            ("마누카헬스 MGO 400+ 마누카꿀 500g", "상온식품/커피"),
+        ]
+        for name, cat in safe_items:
+            dec = evaluate_product_eligibility(name=name, category=cat)
+            self.assertTrue(dec.allowed, f"정상 상품이 오탐 차단됨: {name} ({dec.reason})")
+
+    def test_bulky_and_heavy_products_are_excluded(self) -> None:
+        bulky_items = [
+            ("삼성 65인치 QLED 4K 스마트 TV", "대형가전", None, None),
+            ("코스트코 천연가죽 1인 전동 리클라이너 소파", "가구", None, None),
+            ("커클랜드 시그니처 바스 티슈 두루마리 화장지 30롤", "주방/생활", None, None),
+            ("고릴라 랙 5단 중량 철제 선반 (122x46x183cm)", "가구", None, None),
+            ("임금님표 이천쌀 특등급 백미 20kg", "상온식품/커피", None, None),
+            ("커클랜드 시그니처 생수 2L x 12병", "상온식품/커피", None, None),
+            ("대용량 세탁세제 3.5L x 2개", "주방/생활", None, None),
+        ]
+        for name, cat, wt, dim in bulky_items:
+            dec = evaluate_product_eligibility(
+                name=name, category=cat, weight_kg=wt, dimension_sum_cm=dim
+            )
+            self.assertFalse(dec.allowed, f"부피초과 상품이 통과함: {name}")
+            self.assertEqual(dec.category_code, "BULKY", f"분류 오류: {name} -> {dec}")
+
+    def test_direct_vs_parcel_weight_threshold(self) -> None:
+        # 6.5kg 상품: 직거래(8kg 한도) 통과, 택배(5kg 한도) 제외
+        dec_direct = evaluate_product_eligibility(
+            name="프리미엄 커피머신 세트 6.5kg",
+            category="소형가전",
+            settings={"size_filter_mode": "direct"},
+        )
+        dec_parcel = evaluate_product_eligibility(
+            name="프리미엄 커피머신 세트 6.5kg",
+            category="소형가전",
+            settings={"size_filter_mode": "parcel"},
+        )
+        self.assertTrue(dec_direct.allowed)
+        self.assertFalse(dec_parcel.allowed)
+        self.assertEqual(dec_parcel.category_code, "BULKY")
+
+    def test_sample_catalog_filter_counts(self) -> None:
+        allowed = 0
+        perishable = 0
+        bulky = 0
+        for item in SAMPLE_COSTCO_CATALOG:
+            dec = evaluate_product_eligibility(
+                name=item["name"],
+                category=item["category"],
+                subcategory=item.get("subcategory", ""),
+                storage_type=item.get("storage_type", "ambient"),
+                weight_kg=item.get("weight_kg"),
+                dimension_sum_cm=item.get("dimension_sum_cm"),
+            )
+            if dec.allowed:
+                allowed += 1
+            elif dec.category_code == "PERISHABLE":
+                perishable += 1
+            elif dec.category_code == "BULKY":
+                bulky += 1
+        self.assertEqual(perishable, 6)
+        self.assertEqual(bulky, 6)
+        self.assertEqual(allowed, len(SAMPLE_COSTCO_CATALOG) - 12)
+
+
+class TestMatcherAndMargin(unittest.TestCase):
+    def test_matcher_rejects_mismatched_quantity_and_used_items(self) -> None:
+        candidates = [
+            {
+                "title": "<b>커클랜드</b> 알티지 오메가3 60캡슐 소분",
+                "lprice": "14900",
+                "mallName": "소분몰",
+                "brand": "커클랜드",
+                "productType": "2",
+            },
+            {
+                "title": "[중고] <b>커클랜드</b> 알티지 오메가3 180캡슐",
+                "lprice": "19000",
+                "mallName": "중고몰",
+                "brand": "커클랜드",
+                "productType": "2",
+            },
+            {
+                "title": "<b>커클랜드</b> 시그니처 알티지 오메가3 180캡슐",
+                "lprice": "38900",
+                "mallName": "정품최저가몰",
+                "brand": "커클랜드",
+                "productType": "1",
+            },
+            {
+                "title": "<b>커클랜드</b> 시그니처 알티지 오메가3 180캡슐 3병 묶음",
+                "lprice": "114000",
+                "mallName": "대량몰",
+                "brand": "커클랜드",
+                "productType": "2",
+            },
+        ]
+        res = match_best_naver_prices(
+            costco_name="커클랜드 시그니처 알티지 오메가3 180캡슐",
+            costco_brand="커클랜드",
+            costco_price=24990,
+            candidates=candidates,
+        )
+        self.assertTrue(res["matched"])
+        self.assertEqual(res["naver_lowest_price"], 38900)
+        self.assertEqual(res["matched_mall"], "정품최저가몰")
+        self.assertGreaterEqual(res["match_confidence"], 75.0)
+
+    def test_margin_calculation_direct_and_parcel(self) -> None:
+        m_direct = calculate_margin(
+            costco_online_price=79900,
+            naver_lowest_price=118000,
+            match_confidence=92.0,
+            settings={"resale_price_ratio": 0.90, "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        # 118,000 * 0.9 = 106,200 -> 500원 단위 반올림 -> 106,000
+        self.assertEqual(m_direct["expected_sale_price"], 106000)
+        self.assertEqual(m_direct["net_profit"], 26100)
+        self.assertEqual(m_direct["grade"], "S")
+
+        # 오프라인 매장가가 더 쌀 때 우선 적용 확인
+        m_offline = calculate_margin(
+            costco_online_price=79900,
+            costco_offline_price=74900,
+            naver_lowest_price=118000,
+            match_confidence=92.0,
+            settings={"resale_price_ratio": 0.90, "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertEqual(m_offline["net_profit"], 31100)
+
+        # 택배 모드 비용 반영 확인
+        m_parcel = calculate_margin(
+            costco_online_price=79900,
+            naver_lowest_price=118000,
+            match_confidence=92.0,
+            settings={"resale_price_ratio": 0.90, "shipping_cost": 3500, "platform_fee_rate": 0.035},
+        )
+        self.assertLess(m_parcel["net_profit"], m_direct["net_profit"])
+
+    def test_karrot_post_generation(self) -> None:
+        post = generate_karrot_post(
+            product_name="브리타 막스트라 프로 필터 6개입",
+            expected_sale_price=44800,
+            naver_lowest_price=49800,
+            location="강남역 직거래",
+        )
+        self.assertIn("브리타 막스트라 프로 필터 6개입", post["title"])
+        self.assertIn("44,800원", post["body"])
+        self.assertIn("5,000원 저렴", post["body"])
+        self.assertIn("강남역 직거래", post["body"])
+
+    def test_costco_url_and_tire_filtering(self) -> None:
+        dec_range = evaluate_product_eligibility(
+            name="틸만 인덕션 4구",
+            costco_url="https://www.costco.co.kr/Appliances/Kitchen-Miscellaneous/Electric-RangesGas-Stoves/p/641407",
+        )
+        self.assertFalse(dec_range.allowed)
+        self.assertEqual(dec_range.category_code, "BULKY")
+
+        dec_tire = evaluate_product_eligibility(name="미쉐린 올시즌 235/55R19", is_tire=True)
+        self.assertFalse(dec_tire.allowed)
+        self.assertEqual(dec_tire.category_code, "BULKY")
+
+        dec_fresh = evaluate_product_eligibility(
+            name="신선 모둠팩",
+            costco_url="https://www.costco.co.kr/Grocery/Seafood/p/12345",
+        )
+        self.assertFalse(dec_fresh.allowed)
+        self.assertEqual(dec_fresh.category_code, "PERISHABLE")
+
+    def test_naver_web_html_parser(self) -> None:
+        fake_html = '''
+        <script>
+        var data = [
+            {"nvMid": 111, "productName": "<mark>오쏘몰 이뮨</mark> 30일분", "mallName": "동아제약",
+             "salePrice": 129000, "discountedSalePrice": 74900, "isOverseaProduct": false,
+             "productUrl": {"pcUrl": "https://smartstore.naver.com/main/products/111"},
+             "images": [{"imageUrl": "https://img.example.com/111.jpg"}],
+             "shoppingExtraInfo": {"deliveryPrice": 74900}},
+            {"nvMid": 222, "productName": "[독일직구] <mark>오쏘몰 이뮨</mark> 30일분", "mallName": "해외몰",
+             "salePrice": 70000, "discountedSalePrice": 68000, "isOverseaProduct": true,
+             "productUrl": {"pcUrl": "https://example.com/222"},
+             "shoppingExtraInfo": {"deliveryPrice": 78000}}
+        ];
+        </script>
+        '''
+        domestic_only = parse_naver_search_html(fake_html, exclude_oversea=True)
+        self.assertEqual(len(domestic_only), 1)
+        self.assertEqual(domestic_only[0]["lprice"], "74900")
+        self.assertEqual(domestic_only[0]["mallName"], "동아제약")
+        self.assertEqual(domestic_only[0]["image"], "https://img.example.com/111.jpg")
+
+        all_items = parse_naver_search_html(fake_html, exclude_oversea=False)
+        self.assertEqual(len(all_items), 2)
+
+    def test_bulk_text_parser(self) -> None:
+        sample_txt = """
+        상품명, 가격, 카테고리
+        브리타 필터 6개입, 34,900원, 주방/생활
+        세타필 크림 550g x 2 | 23,990원 | 뷰티/화장품
+        스타벅스 캡슐 60개입\t27900
+        센트룸 멀티구미 160정 27,900원
+        삼성 65인치 QLED TV 1,199,000원
+        """
+        items = parse_bulk_costco_text(sample_txt)
+        self.assertEqual(len(items), 5)
+        self.assertEqual(items[0]["costco_price"], 34900)
+        self.assertEqual(items[0]["category"], "주방/생활")
+        self.assertEqual(items[1]["costco_price"], 23990)
+        self.assertEqual(items[2]["costco_price"], 27900)
+        self.assertEqual(items[3]["costco_price"], 27900)
+        self.assertEqual(items[4]["costco_price"], 1199000)
+
+
+class TestHttpServerIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        os.environ["COSTCO_APP_QUIET"] = "1"
+        os.environ["COSTCO_APP_DISABLE_SCHEDULER"] = "1"
+        os.environ["COSTCO_APP_OFFLINE_TEST"] = "1"
+        cls.tmpdir = tempfile.TemporaryDirectory()
+        db_file = Path(cls.tmpdir.name) / "test.db"
+        cls.server, cls.ctx = create_server(
+            host="127.0.0.1", port=0, db_path=db_file, start_scheduler=False
+        )
+        cls.port = cls.server.server_address[1]
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.tmpdir.cleanup()
+
+    def test_static_pwa_assets(self) -> None:
+        for path, expected_sub in [
+            ("/", "코스트코 마진 헌터"),
+            ("/manifest.json", "standalone"),
+            ("/sw.js", "CACHE_NAME"),
+            ("/css/styles.css", "--primary"),
+            ("/js/app.js", "loadDeals"),
+            ("/icons/icon-192.svg", "<svg"),
+        ]:
+            r = requests.get(f"{self.base_url}{path}", timeout=5)
+            self.assertEqual(r.status_code, 200, f"Asset failed: {path}")
+            self.assertIn(expected_sub, r.text)
+
+    def test_full_api_workflow(self) -> None:
+        # 1) Summary & Seeded products & Sync Status
+        r_sum = requests.get(f"{self.base_url}/api/summary", timeout=5)
+        self.assertEqual(r_sum.status_code, 200)
+        stats = r_sum.json()["stats"]
+        self.assertGreaterEqual(stats["allowed_count"], 20)
+        self.assertEqual(stats["excluded_perishable"], 6)
+        self.assertEqual(stats["excluded_bulky"], 6)
+
+        r_st = requests.get(f"{self.base_url}/api/sync/status", timeout=5)
+        self.assertEqual(r_st.status_code, 200)
+        self.assertTrue(r_st.json()["status"]["auto_update_enabled"])
+
+        # 2) Allowed products list sorted by profit & positive-only filter
+        r_list = requests.get(f"{self.base_url}/api/products?filter_status=allowed&min_profit=1&sort=profit_desc", timeout=5)
+        items = r_list.json()["items"]
+        self.assertGreaterEqual(len(items), 15)
+        self.assertTrue(all(it["net_profit"] > 0 for it in items))
+        self.assertGreaterEqual(items[0]["net_profit"], items[-1]["net_profit"])
+        first_id = items[0]["id"]
+
+        # 3) Product detail & offline price patch
+        r_det = requests.get(f"{self.base_url}/api/products/{first_id}", timeout=5)
+        self.assertEqual(r_det.status_code, 200)
+        orig_profit = r_det.json()["item"]["net_profit"]
+        orig_costco = r_det.json()["item"]["costco_price"]
+
+        r_patch = requests.patch(
+            f"{self.base_url}/api/products/{first_id}",
+            json={"costco_offline_price": orig_costco - 5000, "is_watched": True},
+            timeout=5,
+        )
+        self.assertEqual(r_patch.status_code, 200)
+        self.assertEqual(r_patch.json()["item"]["net_profit"], orig_profit + 5000)
+        self.assertTrue(r_patch.json()["item"]["is_watched"])
+
+        # 4) Quick check: perishable blocked, bulky blocked, valid allowed
+        r_q1 = requests.post(
+            f"{self.base_url}/api/quick-check",
+            json={"name": "노르웨이 생연어 필렛 1.5kg", "costco_price": 46900},
+            timeout=5,
+        )
+        self.assertFalse(r_q1.json()["filter"]["allowed"])
+        self.assertEqual(r_q1.json()["filter"]["category_code"], "PERISHABLE")
+
+        r_q2 = requests.post(
+            f"{self.base_url}/api/quick-check",
+            json={"name": "삼성 65인치 QLED TV", "costco_price": 1190000},
+            timeout=5,
+        )
+        self.assertFalse(r_q2.json()["filter"]["allowed"])
+        self.assertEqual(r_q2.json()["filter"]["category_code"], "BULKY")
+
+        r_q3 = requests.post(
+            f"{self.base_url}/api/quick-check",
+            json={
+                "name": "다이슨 슈퍼소닉 헤어드라이어 HD15",
+                "costco_price": 399000,
+                "naver_price_override": 519000,
+                "save_to_db": True,
+            },
+            timeout=5,
+        )
+        self.assertTrue(r_q3.json()["filter"]["allowed"])
+        self.assertGreater(r_q3.json()["margin"]["net_profit"], 50000)
+        self.assertIsNotNone(r_q3.json()["saved_product_id"])
+
+        # 5) Bulk import
+        r_bulk = requests.post(
+            f"{self.base_url}/api/import/bulk",
+            json={
+                "text": "브리타 막스트라 프로 필터 6개입, 33900\n미국산 소고기 등심 55000원\n시몬스 킹 매트리스 990000원"
+            },
+            timeout=5,
+        )
+        self.assertEqual(r_bulk.status_code, 200)
+        self.assertEqual(r_bulk.json()["allowed_count"], 1)
+        self.assertEqual(r_bulk.json()["excluded_count"], 2)
+
+        # 6) Settings switch to parcel mode & verify recalculation
+        r_set = requests.put(
+            f"{self.base_url}/api/settings",
+            json={"trade_mode": "parcel", "apply_preset": True},
+            timeout=5,
+        )
+        self.assertEqual(r_set.status_code, 200)
+        self.assertEqual(r_set.json()["settings"]["shipping_cost"], 3500)
+
+        # Switch back to direct
+        requests.put(
+            f"{self.base_url}/api/settings",
+            json={"trade_mode": "direct", "apply_preset": True},
+            timeout=5,
+        )
+
+        # 7) Trade ledger CRUD
+        r_ladd = requests.post(
+            f"{self.base_url}/api/ledger",
+            json={
+                "product_name": "오쏘몰 이뮨 30일분",
+                "buy_price": 79900,
+                "target_sell_price": 105000,
+                "quantity": 2,
+            },
+            timeout=5,
+        )
+        self.assertEqual(r_ladd.status_code, 201)
+        lid = r_ladd.json()["item"]["id"]
+
+        r_lsold = requests.patch(
+            f"{self.base_url}/api/ledger/{lid}",
+            json={"status": "sold", "actual_sell_price": 106000},
+            timeout=5,
+        )
+        self.assertEqual(r_lsold.status_code, 200)
+
+        r_lget = requests.get(f"{self.base_url}/api/ledger", timeout=5)
+        self.assertEqual(r_lget.json()["summary"]["realized_profit"], (106000 - 79900) * 2)
+
+        r_ldel = requests.delete(f"{self.base_url}/api/ledger/{lid}", timeout=5)
+        self.assertTrue(r_ldel.json()["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
