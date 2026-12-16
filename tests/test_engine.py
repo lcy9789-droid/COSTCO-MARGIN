@@ -263,12 +263,14 @@ class TestMatcherAndMargin(unittest.TestCase):
         window.__remixContext = {"state":{"loaderData":{"routes/_buy-sell-shell":{"buySellArticles":[
             {"id":"1","title":"오쏘몰 이뮨 멀티비타민 30개입 미개봉 새상품","price":"76000","status":"Ongoing","region":{"name":"방배2동"},"content":"미개봉 새상품입니다","createdAt":"2026-12-10T00:00:00Z","href":"/kr/buy-sell/1/"},
             {"id":"2","title":"오쏘몰 이뮨 멀티비타민 7개입 미개봉","price":"25000","status":"Ongoing","region":{"name":"반포동"},"content":"7개입","createdAt":"2026-12-11T00:00:00Z","href":"/kr/buy-sell/2/"},
-            {"id":"3","title":"오쏘몰 이뮨 멀티비타민 30개입 개봉 3병먹음","price":"40000","status":"Ongoing","region":{"name":"역삼동"},"content":"개봉해서 몇번 먹었습니다","createdAt":"2026-12-12T00:00:00Z","href":"/kr/buy-sell/3/"}
+            {"id":"3","title":"오쏘몰 이뮨 멀티비타민 30개입 개봉 3병먹음","price":"40000","status":"Ongoing","region":{"name":"역삼동"},"content":"개봉해서 몇번 먹었습니다","createdAt":"2026-12-12T00:00:00Z","href":"/kr/buy-sell/3/"},
+            {"id":"4","title":"오쏘몰 이뮨 멀티비타민 30개입 코스트코 구매","price":"55000","status":"Ongoing","region":{"name":"서초동"},"content":"상태 좋아요","createdAt":"2026-12-12T00:00:00Z","href":"/kr/buy-sell/4/"},
+            {"id":"5","title":"오쏘몰 이뮨 멀티비타민 30개입 중고","price":"48000","status":"Ongoing","region":{"name":"대치동"},"content":"1회 시착 수준 중고","createdAt":"2026-12-12T00:00:00Z","href":"/kr/buy-sell/5/"}
         ]}}}};
         </script>
         '''
         arts = parse_daangn_search_html(fake_daangn)
-        self.assertEqual(len(arts), 3)
+        self.assertEqual(len(arts), 5)
 
         matched = match_daangn_market_prices(
             costco_name="오쏘몰 이뮨 멀티비타민 미네랄 30개입",
@@ -277,7 +279,9 @@ class TestMatcherAndMargin(unittest.TestCase):
             articles=arts,
         )
         self.assertTrue(matched["found"])
+        # 미개봉 새상품(id=1)만 채택되고, 개봉(id=3), 미표기/중고의심(id=4), 중고(id=5)는 전부 제외!
         self.assertEqual(matched["daangn_listing_count"], 1)
+        self.assertEqual(matched["daangn_excluded_used_count"], 3)
         self.assertEqual(matched["daangn_median_price"], 76000)
 
         # 당근 실매물이 네이버보다 싸게 풀린 함정 상품 검증 (예: 한미양행 콘드로이친 사례)

@@ -257,6 +257,7 @@ class SyncService:
                 allow_live=should_fetch_daangn,
             )
             record["daangn_listing_count"] = daangn_res["daangn_listing_count"]
+            record["daangn_excluded_used_count"] = daangn_res.get("daangn_excluded_used_count", 0)
             record["daangn_min_price"] = daangn_res["daangn_min_price"]
             record["daangn_median_price"] = daangn_res["daangn_median_price"]
             record["daangn_avg_price"] = daangn_res["daangn_avg_price"]
@@ -286,6 +287,7 @@ class SyncService:
             record.setdefault("naver_match_confidence", 0.0)
             record.setdefault("naver_top_matches", [])
             record.setdefault("daangn_listing_count", 0)
+            record.setdefault("daangn_excluded_used_count", 0)
             record.setdefault("daangn_min_price", 0)
             record.setdefault("daangn_median_price", 0)
             record.setdefault("daangn_avg_price", 0)
@@ -728,6 +730,7 @@ class SyncService:
                 "naver_top_matches": matched["top_matches"],
                 "naver_source": "manual_override" if naver_price_override else matched["naver_source"],
                 "daangn_listing_count": daangn_res["daangn_listing_count"],
+                "daangn_excluded_used_count": daangn_res.get("daangn_excluded_used_count", 0),
                 "daangn_min_price": daangn_res["daangn_min_price"],
                 "daangn_median_price": daangn_res["daangn_median_price"],
                 "daangn_avg_price": daangn_res["daangn_avg_price"],

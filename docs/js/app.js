@@ -1039,13 +1039,15 @@
       : "";
 
     const hasDaangn = Number(p.daangn_listing_count || 0) > 0 && Number(p.daangn_median_price || 0) > 0;
+    const usedExclCnt = Number(p.daangn_excluded_used_count || 0);
+    const usedExclTxt = usedExclCnt > 0 ? ` · 중고 ${usedExclCnt}건 제외` : "";
     const daangnStripHtml = hasDaangn
       ? `<div class="daangn-strip">
-           <span>🥕 당근 실매물 ${p.daangn_listing_count}건</span>
+           <span>🥕 당근 새상품 ${p.daangn_listing_count}건${usedExclTxt}</span>
            <span>중간 ${won(p.daangn_median_price)} · 최저 ${won(p.daangn_min_price)}</span>
          </div>`
       : `<div class="daangn-strip empty">
-           <span>🥕 당근 동일매물 없음</span>
+           <span>🥕 당근 새상품 매물 없음${usedExclTxt}</span>
            <span>네이버 비율 추정 (${won(p.expected_sale_price)})</span>
          </div>`;
 
@@ -1124,6 +1126,7 @@
     const daangnMed = Number(p.daangn_median_price || 0);
     const daangnMin = Number(p.daangn_min_price || 0);
     const daangnCnt = Number(p.daangn_listing_count || 0);
+    const daangnUsedExcl = Number(p.daangn_excluded_used_count || 0);
     const maxPrice = Math.max(effectiveCostco, naverLow, daangnMed, p.expected_sale_price || 0, 1);
 
     const naverSearchUrl =
@@ -1236,10 +1239,10 @@
         </div>
       </div>
 
-      <!-- 당근 실제 경쟁 매물 TOP 3 -->
+      <!-- 당근 실제 새상품 경쟁 매물 TOP 3 (중고 제외) -->
       <div class="detail-section">
         <div class="row-between" style="margin-bottom:8px;">
-          <h4 style="margin:0;">🥕 당근마켓 실제 경쟁 매물 (${daangnCnt}건)</h4>
+          <h4 style="margin:0;">🥕 당근 새상품(미개봉) 매물 (${daangnCnt}건${daangnUsedExcl > 0 ? ` · 중고 ${daangnUsedExcl}건 제외` : ""})</h4>
           <a href="${esc(daangnSearchUrl)}" target="_blank" rel="noopener" style="font-size:12px;font-weight:700;color:var(--primary);text-decoration:none;">당근에서 보기 ↗</a>
         </div>
         ${daangnListHtml}

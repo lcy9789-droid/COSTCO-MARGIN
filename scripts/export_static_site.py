@@ -177,6 +177,7 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
             )
             if not daangn_res["found"] and raw.get("daangn_median_price"):
                 rec["daangn_listing_count"] = int(raw.get("daangn_listing_count") or 0)
+                rec["daangn_excluded_used_count"] = int(raw.get("daangn_excluded_used_count") or 0)
                 rec["daangn_min_price"] = int(raw.get("daangn_min_price") or 0)
                 rec["daangn_median_price"] = int(raw.get("daangn_median_price") or 0)
                 rec["daangn_avg_price"] = int(raw.get("daangn_avg_price") or 0)
@@ -184,6 +185,7 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
                 rec["daangn_search_url"] = raw.get("daangn_search_url", daangn_res["daangn_search_url"])
             else:
                 rec["daangn_listing_count"] = daangn_res["daangn_listing_count"]
+                rec["daangn_excluded_used_count"] = daangn_res.get("daangn_excluded_used_count", 0)
                 rec["daangn_min_price"] = daangn_res["daangn_min_price"]
                 rec["daangn_median_price"] = daangn_res["daangn_median_price"]
                 rec["daangn_avg_price"] = daangn_res["daangn_avg_price"]
@@ -230,6 +232,7 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
                     "naver_top_matches": [],
                     "naver_source": "none",
                     "daangn_listing_count": 0,
+                    "daangn_excluded_used_count": 0,
                     "daangn_min_price": 0,
                     "daangn_median_price": 0,
                     "daangn_avg_price": 0,

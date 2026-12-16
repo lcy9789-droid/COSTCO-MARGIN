@@ -30,15 +30,65 @@ DAANGN_HEADERS = {
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8",
 }
 
-# 중고/개봉/일부사용 매물 제외 키워드 ('미개봉' 선제거 후 검사)
+# 중고/개봉/일부사용/착용 매물 제외 키워드 (안전한 부정 표현 선제거 후 검사)
 USED_OR_OPENED_KEYWORDS = (
+    "중고",
     "개봉",
     "뜯은",
+    "뜯어",
     "먹다남은",
     "쓰다남은",
     "반쯤",
     "몇번",
+    "몇 번",
     "사용감",
+    "실사용",
+    "사용했",
+    "사용한",
+    "사용하던",
+    "착용했",
+    "착용한",
+    "입었",
+    "입은",
+    "신었",
+    "신은",
+    "시착",
+    "세탁했",
+    "세탁한",
+    "빨래",
+    "택제거",
+    "택 제거",
+    "택없",
+    "택 없",
+    "택 뗌",
+    "택뗌",
+    "박스없",
+    "박스 없",
+    "단순개봉",
+    "개봉만",
+    "개봉품",
+    "테스트만",
+    "1회 사용",
+    "1회 착용",
+    "1회 시착",
+    "2회 사용",
+    "2회 착용",
+    "한번 입",
+    "한번 사용",
+    "한번 착용",
+    "두번 입",
+    "두번 사용",
+    "잠깐 입",
+    "잠깐 사용",
+    "하자",
+    "기스",
+    "스크래치",
+    "얼룩",
+    "오염",
+    "찢어",
+    "잔량",
+    "먹다 남은",
+    "쓰다 남은",
     "빈통",
     "빈병",
     "공병",
@@ -52,7 +102,54 @@ USED_OR_OPENED_KEYWORDS = (
     "고장",
 )
 
-UNOPENED_HINTS = ("미개봉", "새상품", "새제품", "미사용", "신품", "코스트코")
+# 중고 키워드 오탐 방지용 안전한 부정 표현 (선제거)
+SAFE_NEGATION_PHRASES = (
+    "미개봉",
+    "미사용",
+    "미착용",
+    "개봉안함",
+    "개봉 안함",
+    "개봉안한",
+    "개봉 안한",
+    "사용안함",
+    "사용 안함",
+    "사용안한",
+    "사용 안한",
+    "사용x",
+    "사용 x",
+    "착용안함",
+    "착용 안함",
+    "착용x",
+    "착용 x",
+    "하자없",
+    "하자 없",
+    "오염없",
+    "오염 없",
+    "기스없",
+    "기스 없",
+    "사용감없",
+    "사용감 없",
+)
+
+# 명시적 새상품/미개봉 판별 키워드 ('코스트코'는 중고글에도 쓰이므로 제외!)
+UNOPENED_HINTS = (
+    "미개봉",
+    "새상품",
+    "새제품",
+    "미사용",
+    "미착용",
+    "신품",
+    "택달린",
+    "택 달린",
+    "택채",
+    "택있는",
+    "택 있는",
+    "택 그대로",
+    "새거",
+    "새것",
+    "완전새",
+    "미개봉품",
+)
 
 
 def _parse_int_price(raw: Any) -> int:
@@ -180,38 +277,44 @@ def _score_daangn_article(
     costco_brand: str,
     costco_price: int,
     article: dict[str, Any],
-) -> tuple[float, bool]:
-    """당근 매물이 코스트코 상품과 동일 규격(새상품 기준)인지 신뢰도 점수(0~100) 산출."""
+    require_unopened: bool = True,
+) -> tuple[float, bool, str]:
+    """당근 매물이 코스트코 상품과 동일 규격의 '미개봉 새상품'인지 판별 (점수, 새상품여부, 상태코드)."""
     title = str(article.get("title") or "")
     content = str(article.get("content") or "")
     price = int(article.get("price") or 0)
     if not title or price <= 0:
-        return 0.0, False
+        return 0.0, False, "invalid"
 
     combined_lower = f"{title} {content}".lower()
     is_unopened = any(h in combined_lower for h in UNOPENED_HINTS)
 
-    # '미개봉' 제거 후 개봉/사용감/소분 체크
-    sanitized = combined_lower.replace("미개봉", " ").replace("미사용", " ")
+    # 안전한 부정 표현(미개봉, 미사용, 하자없음 등)을 먼저 제거한 뒤 중고/개봉/사용 키워드 검사
+    sanitized = combined_lower
+    for safe in SAFE_NEGATION_PHRASES:
+        sanitized = sanitized.replace(safe, " ")
     for bad in USED_OR_OPENED_KEYWORDS:
         if bad in sanitized and bad not in costco_name.lower():
-            return 0.0, False
+            return 0.0, False, "excluded_used"
+
+    # 엄격 새상품 모드: 명시적 미개봉/새상품 표기가 없는 일반 중고 매물은 시세 검토에서 전면 제외!
+    if require_unopened and not is_unopened:
+        return 0.0, False, "excluded_unverified_used"
 
     norm_c = normalize_title(costco_name)
     norm_d = normalize_title(title)
     tok_c = _tokenize(norm_c)
     tok_d = _tokenize(norm_d)
     if not tok_c or not tok_d:
-        return 0.0, is_unopened
+        return 0.0, is_unopened, "no_tokens"
 
     overlap = tok_c & tok_d
     recall = len(overlap) / max(1, len(tok_c))
     jaccard = len(overlap) / max(1, len(tok_c | tok_d))
     seq_ratio = SequenceMatcher(None, norm_c, norm_d).ratio()
 
-    # 핵심 단어 최소 1~2개 일치 요구 (당근 검색 결과에 엉뚱한 유사 상품이 섞이는 것 방어)
     if len(overlap) == 0 or (len(tok_c) >= 3 and recall < 0.25):
-        return 0.0, is_unopened
+        return 0.0, is_unopened, "low_overlap"
 
     score = (recall * 48.0) + (jaccard * 20.0) + (seq_ratio * 15.0)
 
@@ -237,20 +340,17 @@ def _score_daangn_article(
             elif ratio <= 1.35:
                 score += 4.0
             else:
-                # 7개입 vs 30개입 등 규격 불일치 강력 배제
                 score -= 42.0
 
-    # 미개봉 새상품 보너스
     if is_unopened:
         score += 8.0
 
-    # 가격 이상치 방어 (소분/일부판매 저가 또는 다량 묶음 고가)
     if costco_price > 0:
         p_ratio = price / costco_price
         if p_ratio < 0.35 or p_ratio > 2.8:
             score -= 35.0
 
-    return round(max(0.0, min(100.0, score)), 1), is_unopened
+    return round(max(0.0, min(100.0, score)), 1), is_unopened, "ok"
 
 
 def match_daangn_market_prices(
@@ -260,11 +360,23 @@ def match_daangn_market_prices(
     articles: list[dict[str, Any]],
     search_url: str = "",
     min_confidence: float = 52.0,
+    require_unopened: bool = True,
 ) -> dict[str, Any]:
-    """당근 매물 목록에서 동일 규격 매물만 추려 중간가·최저가·평균가·TOP 3 링크 산출."""
+    """당근 매물 중 중고/개봉 매물을 전면 제외하고, 동일 규격 '미개봉 새상품' 시세만 산출."""
     scored: list[dict[str, Any]] = []
+    excluded_used_count = 0
+
     for art in articles:
-        conf, is_unopened = _score_daangn_article(costco_name, costco_brand, costco_price, art)
+        conf, is_unopened, code = _score_daangn_article(
+            costco_name,
+            costco_brand,
+            costco_price,
+            art,
+            require_unopened=require_unopened,
+        )
+        if code in ("excluded_used", "excluded_unverified_used"):
+            excluded_used_count += 1
+            continue
         if conf >= min_confidence:
             scored.append(
                 {
@@ -283,6 +395,7 @@ def match_daangn_market_prices(
         return {
             "found": False,
             "daangn_listing_count": 0,
+            "daangn_excluded_used_count": excluded_used_count,
             "daangn_min_price": 0,
             "daangn_median_price": 0,
             "daangn_avg_price": 0,
@@ -290,26 +403,21 @@ def match_daangn_market_prices(
             "daangn_search_url": search_url,
         }
 
-    # 신뢰도 높은 동일 규격 풀 (최고 신뢰도 대비 22점 이내)
     max_conf = max(s["confidence"] for s in scored)
     tight = [s for s in scored if s["confidence"] >= max(min_confidence, max_conf - 22.0)]
     if not tight:
         tight = scored
 
-    # 미개봉 매물이 2개 이상이면 미개봉 기준 시세 우선 산출
-    unopened_pool = [s for s in tight if s["is_unopened"]]
-    price_pool = unopened_pool if len(unopened_pool) >= 2 else tight
-
-    prices = sorted(s["price"] for s in price_pool)
+    prices = sorted(s["price"] for s in tight)
     min_p = prices[0]
     med_p = int(round(statistics.median(prices)))
     avg_p = int(round(sum(prices) / len(prices)))
 
-    # 화면 표시용 TOP 3 (미개봉 우선 → 신뢰도순 → 가격순)
-    tight.sort(key=lambda x: (not x["is_unopened"], -x["confidence"], x["price"]))
+    tight.sort(key=lambda x: (-x["confidence"], x["price"]))
     return {
         "found": True,
         "daangn_listing_count": len(tight),
+        "daangn_excluded_used_count": excluded_used_count,
         "daangn_min_price": min_p,
         "daangn_median_price": med_p,
         "daangn_avg_price": avg_p,
@@ -385,6 +493,7 @@ class DaangnMarketClient:
             return {
                 "found": False,
                 "daangn_listing_count": 0,
+                "daangn_excluded_used_count": 0,
                 "daangn_min_price": 0,
                 "daangn_median_price": 0,
                 "daangn_avg_price": 0,
