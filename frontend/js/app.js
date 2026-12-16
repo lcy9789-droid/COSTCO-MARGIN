@@ -41,6 +41,158 @@
     return `${sign}${n.toLocaleString("ko-KR")}원`;
   }
 
+  function compactNum(num) {
+    const n = Math.max(0, Math.round(Number(num || 0)));
+    if (n >= 10000) return `${(n / 10000).toFixed(1).replace(/\.0$/, "")}만`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}천`;
+    return n.toLocaleString("ko-KR");
+  }
+
+  function buildLiquidityBadgeHtml(item) {
+    const score = Number(item.liquidity_score || 0);
+    if (score <= 0) return "";
+    const label = item.liquidity_label || (score >= 80 ? "⚡ 초고속 회전" : score >= 60 ? "🔥 빠른 회전" : score >= 35 ? "👍 보통 회전" : "🐢 느린 회전");
+    const cls =
+      score >= 80
+        ? "badge-liq-high"
+        : score >= 60
+        ? "badge-liq-fast"
+        : score >= 35
+        ? "badge-liq-mid"
+        : "badge-liq-low";
+    return `<span class="badge ${cls}" title="네이버 거래량(55%) + 당근 거래량(45%) 종합 회전율 점수">${esc(label)} ${score}점</span>`;
+  }
+
+  function buildDemandStripHtml(item) {
+    const nScore = Number(item.naver_demand_score || 0);
+    const dScore = Number(item.daangn_demand_score || 0);
+    const nBuy = Number(item.naver_purchase_count || 0);
+    const nRev = Number(item.naver_review_count || 0);
+    const nKeep = Number(item.naver_keep_count || 0);
+    const dTot = Number(item.daangn_total_listings || 0);
+    const dRec = Number(item.daangn_recent_14d_count || 0);
+    const dNew = Number(item.daangn_listing_count || 0);
+
+    if (nScore <= 0 && dScore <= 0 && nBuy <= 0 && nRev <= 0 && dTot <= 0) {
+      return "";
+    }
+
+    const naverDetail =
+      nBuy > 0 && nRev > 0
+        ? `구매 ${compactNum(nBuy)} · 리뷰 ${compactNum(nRev)}`
+        : nRev > 0
+        ? `리뷰 ${compactNum(nRev)}${nKeep > 0 ? ` · 찜 ${compactNum(nKeep)}` : ""}`
+        : nBuy > 0
+        ? `구매 ${compactNum(nBuy)}${nKeep > 0 ? ` · 찜 ${compactNum(nKeep)}` : ""}`
+        : nScore > 0
+        ? "판매처 활성 (리뷰 미표기)"
+        : "거래량 미집계";
+
+    const daangnDetail =
+      dTot > 0
+        ? `14일활성 ${dRec}건 · 전체 ${dTot}건${dNew > 0 ? ` (새상품 ${dNew})` : ""}`
+        : "관련 매물 없음";
+
+    return `
+      <div class="demand-strip">
+        <div class="demand-cell">
+          <div class="demand-head">
+            <span>🟢 네이버 거래</span>
+            <span class="demand-score-naver">${nScore}점</span>
+          </div>
+          <div class="demand-mini-track">
+            <div class="demand-mini-fill naver" style="width:${Math.min(100, nScore)}%"></div>
+          </div>
+          <span class="demand-sub">${esc(naverDetail)}</span>
+        </div>
+        <div class="demand-cell">
+          <div class="demand-head">
+            <span>🥕 당근 거래</span>
+            <span class="demand-score-daangn">${dScore}점</span>
+          </div>
+          <div class="demand-mini-track">
+            <div class="demand-mini-fill daangn" style="width:${Math.min(100, dScore)}%"></div>
+          </div>
+          <span class="demand-sub">${esc(daangnDetail)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildDemandModalSectionHtml(p) {
+    const liqScore = Number(p.liquidity_score || 0);
+    const liqLabel = p.liquidity_label || (liqScore > 0 ? "보통 회전" : "거래량 미집계");
+    const nScore = Number(p.naver_demand_score || 0);
+    const dScore = Number(p.daangn_demand_score || 0);
+    const nBuy = Number(p.naver_purchase_count || 0);
+    const nRev = Number(p.naver_review_count || 0);
+    const nKeep = Number(p.naver_keep_count || 0);
+    const dTot = Number(p.daangn_total_listings || 0);
+    const dRec = Number(p.daangn_recent_14d_count || 0);
+    const dNew = Number(p.daangn_listing_count || 0);
+
+    return `
+      <div class="detail-section">
+        <div class="row-between" style="margin-bottom:8px;">
+          <h4 style="margin:0;">📊 네이버 · 당근 거래량 & 회전율 분석</h4>
+          ${buildLiquidityBadgeHtml(p) || `<span class="badge badge-muted">${esc(liqLabel)}</span>`}
+        </div>
+        <div class="compare-bar-wrap">
+          <div class="compare-row">
+            <div class="compare-head">
+              <span>⚡ 종합 회전율 지수 (${esc(liqLabel)})</span>
+              <span style="font-weight:800;">${liqScore} / 100점</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill liquidity" style="width:${Math.min(100, liqScore)}%"></div></div>
+          </div>
+          <div class="compare-row">
+            <div class="compare-head">
+              <span>🟢 네이버 거래 지수 (구매·리뷰·찜 종합)</span>
+              <span class="profit-text">${nScore} / 100점</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill naver" style="width:${Math.min(100, nScore)}%"></div></div>
+          </div>
+          <div class="compare-row">
+            <div class="compare-head">
+              <span>🥕 당근 거래 지수 (14일 활성·전체·새상품)</span>
+              <span class="accent-text">${dScore} / 100점</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill daangn" style="width:${Math.min(100, dScore)}%"></div></div>
+          </div>
+        </div>
+        <div class="demand-metrics-grid">
+          <div class="demand-metric-box">
+            <span>🟢 네이버 구매</span>
+            <strong>${nBuy > 0 ? `${compactNum(nBuy)}건` : "-"}</strong>
+          </div>
+          <div class="demand-metric-box">
+            <span>🟢 네이버 리뷰</span>
+            <strong>${nRev > 0 ? `${compactNum(nRev)}건` : "-"}</strong>
+          </div>
+          <div class="demand-metric-box">
+            <span>🟢 네이버 찜</span>
+            <strong>${nKeep > 0 ? `${compactNum(nKeep)}건` : "-"}</strong>
+          </div>
+          <div class="demand-metric-box">
+            <span>🥕 당근 14일 활성</span>
+            <strong>${dRec}건</strong>
+          </div>
+          <div class="demand-metric-box">
+            <span>🥕 당근 전체 매물</span>
+            <strong>${dTot}건</strong>
+          </div>
+          <div class="demand-metric-box">
+            <span>🥕 당근 미개봉</span>
+            <strong>${dNew}건</strong>
+          </div>
+        </div>
+        <p class="field-hint" style="margin:8px 0 0;">
+          네이버(실구매·누적리뷰·찜 로그스케일 55%)와 당근(최근 14일 신규/끌올·전체·새상품 매물 45%)을 0~100점으로 수치화했습니다. 점수가 높을수록 재고가 빨리 팔립니다.
+        </p>
+      </div>
+    `;
+  }
+
   function roundMarketPrice(price) {
     if (!price || price <= 0) return 0;
     if (price >= 50000) return Math.round(price / 500) * 500;
@@ -445,6 +597,7 @@
       }
       const sorters = {
         profit_desc: (a, b) => b.net_profit - a.net_profit || b.deal_score - a.deal_score,
+        liquidity_desc: (a, b) => Number(b.liquidity_score || 0) - Number(a.liquidity_score || 0) || b.net_profit - a.net_profit,
         margin_desc: (a, b) => b.net_margin_rate - a.net_margin_rate || b.net_profit - a.net_profit,
         score_desc: (a, b) => b.deal_score - a.deal_score || b.net_profit - a.net_profit,
         spread_desc: (a, b) => b.gross_spread - a.gross_spread,
@@ -609,10 +762,25 @@
         daangn: {
           found: daangnCnt > 0,
           daangn_listing_count: daangnCnt,
+          daangn_total_listings: similar ? Number(similar.daangn_total_listings || 0) : 0,
+          daangn_recent_14d_count: similar ? Number(similar.daangn_recent_14d_count || 0) : 0,
           daangn_median_price: daangnMed,
           daangn_min_price: similar ? Number(similar.daangn_min_price || 0) : 0,
           daangn_search_url: daangnSearchUrl,
         },
+        liquidity: similar
+          ? {
+              naver_purchase_count: Number(similar.naver_purchase_count || 0),
+              naver_review_count: Number(similar.naver_review_count || 0),
+              naver_keep_count: Number(similar.naver_keep_count || 0),
+              naver_demand_score: Number(similar.naver_demand_score || 0),
+              daangn_total_listings: Number(similar.daangn_total_listings || 0),
+              daangn_recent_14d_count: Number(similar.daangn_recent_14d_count || 0),
+              daangn_demand_score: Number(similar.daangn_demand_score || 0),
+              liquidity_score: Number(similar.liquidity_score || 0),
+              liquidity_label: similar.liquidity_label || "",
+            }
+          : null,
         margin,
         saved_product_id: savedId,
       };
@@ -1102,6 +1270,8 @@
       ? `<span class="badge badge-B">✏️ 매장가 입력</span>`
       : "";
     const legalBadge = buildLegalBadgeHtml(p);
+    const liqBadge = buildLiquidityBadgeHtml(p);
+    const demandStripHtml = buildDemandStripHtml(p);
     const cardExtraCls = p.legal_warning_level === "PROHIBITED" ? "legal-prohibited" : "";
     const weightTxt = p.weight_kg ? `${Number(p.weight_kg).toFixed(1)}kg` : "상온";
     const confTxt = p.naver_match_confidence ? `매칭 ${Math.round(p.naver_match_confidence)}%` : "미매칭";
@@ -1130,6 +1300,7 @@
           <div class="badge-row">
             <span class="badge badge-${esc(p.grade)}">${gradeLabel(p.grade)}</span>
             <span class="badge badge-muted">${esc(p.category)}</span>
+            ${liqBadge}
             ${legalBadge}
             ${saleBadge}
             ${offlineBadge}
@@ -1152,6 +1323,7 @@
         </div>
 
         ${daangnStripHtml}
+        ${demandStripHtml}
 
         <div class="price-strip">
           <div class="price-col">
@@ -1331,6 +1503,8 @@
           </div>
         </div>
       </div>
+
+      ${buildDemandModalSectionHtml(p)}
 
       <!-- 당근 실제 새상품 경쟁 매물 TOP 3 (중고 제외) -->
       <div class="detail-section">
@@ -1572,12 +1746,18 @@
         ? `<div class="daangn-strip" style="margin-bottom:10px;"><span>🥕 당근 실매물 ${daangnCnt}건</span><span>중간 ${won(daangnMed)} · 최저 ${won(daangnMin)}</span></div>`
         : `<div class="daangn-strip empty" style="margin-bottom:10px;"><span>🥕 당근 동일매물 없음</span><span>네이버 비율로 추정</span></div>`;
 
+    const liq = res.liquidity
+      ? { ...res.liquidity, daangn_listing_count: daangnCnt }
+      : null;
+    const calcDemandHtml = liq ? `<div style="margin-bottom:10px;">${buildDemandStripHtml(liq)}</div>` : "";
+
     area.innerHTML = `
       <div class="card">
         ${legalBoxHtml ? `<div style="margin-bottom:10px;">${legalBoxHtml}</div>` : ""}
         <div class="badge-row" style="margin-bottom:8px;">
           <span class="badge badge-${esc(m.grade)}">${gradeLabel(m.grade)}</span>
           <span class="badge badge-A">✅ 신선·부피 통과</span>
+          ${liq ? buildLiquidityBadgeHtml(liq) : ""}
           ${buildLegalBadgeHtml(legal)}
         </div>
         <h3 style="margin:0 0 6px;">${esc(res.name)}</h3>
@@ -1586,6 +1766,7 @@
           <span class="meta-pill">${esc(f.reason)}</span>
         </div>
         ${daangnStrip}
+        ${calcDemandHtml}
         <div class="price-strip" style="margin-bottom:12px;">
           <div class="price-col">
             <span class="price-label">코스트코가</span>

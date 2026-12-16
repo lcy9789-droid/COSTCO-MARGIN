@@ -20,6 +20,7 @@ from backend.config import DEFAULT_SETTINGS, FRONTEND_DIR  # noqa: E402
 from backend.costco_sources import fetch_costco_online_live  # noqa: E402
 from backend.daangn_client import DaangnMarketClient  # noqa: E402
 from backend.db import Database, utc_now_iso  # noqa: E402
+from backend.demand import compute_liquidity_metrics  # noqa: E402
 from backend.filters import evaluate_product_eligibility  # noqa: E402
 from backend.margin import calculate_margin  # noqa: E402
 from backend.naver_client import NaverShoppingClient, NaverWebScraper  # noqa: E402
@@ -143,6 +144,7 @@ def _evaluate_one_item(
                 "daangn_avg_price": 0,
                 "daangn_top_listings": [],
                 "daangn_search_url": "",
+                **compute_liquidity_metrics(),
                 "sale_price_source": "none",
                 "expected_sale_price": 0,
                 "net_profit": 0,
@@ -191,7 +193,7 @@ def _evaluate_one_item(
         if rec.get("costco_offline_price")
         else int(rec["costco_price"] * (1.0 - off_disc / 100.0))
     )
-    should_daangn = rec["naver_lowest_price"] > int(eff_store_price * 1.05)
+    should_daangn = rec["naver_lowest_price"] > eff_store_price
 
     daangn_res = daangn.match_product(
         costco_name=rec["name"],
@@ -206,6 +208,17 @@ def _evaluate_one_item(
     rec["daangn_avg_price"] = daangn_res["daangn_avg_price"]
     rec["daangn_top_listings"] = daangn_res["daangn_top_listings"]
     rec["daangn_search_url"] = daangn_res["daangn_search_url"]
+
+    liq = compute_liquidity_metrics(
+        naver_purchase_count=int(matched.get("naver_purchase_count") or 0),
+        naver_review_count=int(matched.get("naver_review_count") or 0),
+        naver_keep_count=int(matched.get("naver_keep_count") or 0),
+        naver_seller_count=int(matched.get("naver_seller_count") or 0),
+        daangn_total_listings=int(daangn_res.get("daangn_total_listings") or 0),
+        daangn_recent_14d_count=int(daangn_res.get("daangn_recent_14d_count") or 0),
+        daangn_new_listing_count=int(daangn_res.get("daangn_listing_count") or 0),
+    )
+    rec.update(liq)
 
     margin = calculate_margin(
         costco_online_price=rec["costco_price"],

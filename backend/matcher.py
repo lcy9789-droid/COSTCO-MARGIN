@@ -313,6 +313,9 @@ def match_best_naver_prices(
                 "image": str(item.get("image") or ""),
                 "product_id": str(item.get("productId") or ""),
                 "brand": str(item.get("brand") or ""),
+                "purchase_count": int(item.get("purchaseCount") or 0),
+                "review_count": int(item.get("reviewCount") or 0),
+                "keep_count": int(item.get("keepCount") or 0),
                 "confidence": conf,
                 "reasons": reasons,
             }
@@ -329,12 +332,15 @@ def match_best_naver_prices(
             "matched_url": "",
             "matched_image": "",
             "top_matches": [],
+            "naver_purchase_count": 0,
+            "naver_review_count": 0,
+            "naver_keep_count": 0,
+            "naver_seller_count": 0,
         }
 
     # 신뢰도 기준 충족 후보 우선 추출
     qualified = [s for s in scored if s["confidence"] >= min_confidence]
     if not qualified:
-        # 기준 미달이면 최고 신뢰도 상위 3개만 참고용으로 사용
         scored.sort(key=lambda x: (-x["confidence"], x["lprice"]))
         qualified = scored[:3]
 
@@ -349,6 +355,11 @@ def match_best_naver_prices(
     prices = [s["lprice"] for s in tight_pool]
     median_price = int(statistics.median(prices))
 
+    # 동일 상품 풀 전체의 네이버 실제 거래량(구매·리뷰·찜·판매처 수) 합산
+    total_purchase = sum(s["purchase_count"] for s in tight_pool)
+    total_review = sum(s["review_count"] for s in tight_pool)
+    total_keep = sum(s["keep_count"] for s in tight_pool)
+
     # 검증용 상위 3개 (최저가 순)
     top_matches = tight_pool[:3]
 
@@ -362,4 +373,8 @@ def match_best_naver_prices(
         "matched_url": best["link"],
         "matched_image": best["image"],
         "top_matches": top_matches,
+        "naver_purchase_count": total_purchase,
+        "naver_review_count": total_review,
+        "naver_keep_count": total_keep,
+        "naver_seller_count": len(tight_pool),
     }

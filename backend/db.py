@@ -161,6 +161,15 @@ class Database:
                 ("offline_price_date", "TEXT DEFAULT ''"),
                 ("offline_price_tag_url", "TEXT DEFAULT ''"),
                 ("offline_source_url", "TEXT DEFAULT ''"),
+                ("naver_purchase_count", "INTEGER DEFAULT 0"),
+                ("naver_review_count", "INTEGER DEFAULT 0"),
+                ("naver_keep_count", "INTEGER DEFAULT 0"),
+                ("naver_demand_score", "INTEGER DEFAULT 0"),
+                ("daangn_total_listings", "INTEGER DEFAULT 0"),
+                ("daangn_recent_14d_count", "INTEGER DEFAULT 0"),
+                ("daangn_demand_score", "INTEGER DEFAULT 0"),
+                ("liquidity_score", "INTEGER DEFAULT 0"),
+                ("liquidity_label", "TEXT DEFAULT ''"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
@@ -261,6 +270,9 @@ class Database:
                         daangn_avg_price=?, daangn_top_listings_json=?, daangn_search_url=?,
                         sale_price_source=?,
                         legal_warning_level=?, legal_warning_badge=?, legal_warning_law=?, legal_warning_message=?,
+                        naver_purchase_count=?, naver_review_count=?, naver_keep_count=?, naver_demand_score=?,
+                        daangn_total_listings=?, daangn_recent_14d_count=?, daangn_demand_score=?,
+                        liquidity_score=?, liquidity_label=?,
                         expected_sale_price=?, net_profit=?, net_margin_rate=?, gross_spread=?,
                         grade=?, deal_score=?, last_synced_at=?, updated_at=?
                     WHERE id=?
@@ -310,6 +322,15 @@ class Database:
                         data.get("legal_warning_badge", ""),
                         data.get("legal_warning_law", ""),
                         data.get("legal_warning_message", ""),
+                        int(data.get("naver_purchase_count", 0) or 0),
+                        int(data.get("naver_review_count", 0) or 0),
+                        int(data.get("naver_keep_count", 0) or 0),
+                        int(data.get("naver_demand_score", 0) or 0),
+                        int(data.get("daangn_total_listings", 0) or 0),
+                        int(data.get("daangn_recent_14d_count", 0) or 0),
+                        int(data.get("daangn_demand_score", 0) or 0),
+                        int(data.get("liquidity_score", 0) or 0),
+                        data.get("liquidity_label", ""),
                         int(data.get("expected_sale_price", 0) or 0),
                         int(data.get("net_profit", 0) or 0),
                         float(data.get("net_margin_rate", 0.0) or 0.0),
@@ -337,6 +358,9 @@ class Database:
                         daangn_avg_price, daangn_top_listings_json, daangn_search_url,
                         sale_price_source,
                         legal_warning_level, legal_warning_badge, legal_warning_law, legal_warning_message,
+                        naver_purchase_count, naver_review_count, naver_keep_count, naver_demand_score,
+                        daangn_total_listings, daangn_recent_14d_count, daangn_demand_score,
+                        liquidity_score, liquidity_label,
                         expected_sale_price, net_profit, net_margin_rate, gross_spread,
                         grade, deal_score, is_watched, user_note, last_synced_at, created_at, updated_at
                     ) VALUES (
@@ -352,6 +376,9 @@ class Database:
                         ?, ?, ?,
                         ?,
                         ?, ?, ?, ?,
+                        ?, ?, ?, ?,
+                        ?, ?, ?,
+                        ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?, ?
                     )
@@ -403,6 +430,15 @@ class Database:
                         data.get("legal_warning_badge", ""),
                         data.get("legal_warning_law", ""),
                         data.get("legal_warning_message", ""),
+                        int(data.get("naver_purchase_count", 0) or 0),
+                        int(data.get("naver_review_count", 0) or 0),
+                        int(data.get("naver_keep_count", 0) or 0),
+                        int(data.get("naver_demand_score", 0) or 0),
+                        int(data.get("daangn_total_listings", 0) or 0),
+                        int(data.get("daangn_recent_14d_count", 0) or 0),
+                        int(data.get("daangn_demand_score", 0) or 0),
+                        int(data.get("liquidity_score", 0) or 0),
+                        data.get("liquidity_label", ""),
                         int(data.get("expected_sale_price", 0) or 0),
                         int(data.get("net_profit", 0) or 0),
                         float(data.get("net_margin_rate", 0.0) or 0.0),
@@ -510,6 +546,7 @@ class Database:
         sort_map = {
             "profit_desc": "net_profit DESC, deal_score DESC",
             "margin_desc": "net_margin_rate DESC, net_profit DESC",
+            "liquidity_desc": "liquidity_score DESC, net_profit DESC",
             "score_desc": "deal_score DESC, net_profit DESC",
             "spread_desc": "gross_spread DESC, net_profit DESC",
             "price_asc": "costco_price ASC",
@@ -565,6 +602,15 @@ class Database:
             "legal_warning_badge",
             "legal_warning_law",
             "legal_warning_message",
+            "naver_purchase_count",
+            "naver_review_count",
+            "naver_keep_count",
+            "naver_demand_score",
+            "daangn_total_listings",
+            "daangn_recent_14d_count",
+            "daangn_demand_score",
+            "liquidity_score",
+            "liquidity_label",
             "last_synced_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed_cols}

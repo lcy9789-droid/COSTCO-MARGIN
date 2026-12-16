@@ -18,6 +18,11 @@ from app import create_server  # noqa: E402
 from backend.compliance import evaluate_legal_compliance  # noqa: E402
 from backend.costco_sources import SAMPLE_COSTCO_CATALOG, parse_bulk_costco_text  # noqa: E402
 from backend.daangn_client import match_daangn_market_prices, parse_daangn_search_html  # noqa: E402
+from backend.demand import (  # noqa: E402
+    compute_daangn_demand_score,
+    compute_liquidity_metrics,
+    compute_naver_demand_score,
+)
 from backend.filters import evaluate_product_eligibility  # noqa: E402
 from backend.margin import calculate_margin, generate_karrot_post  # noqa: E402
 from backend.matcher import match_best_naver_prices  # noqa: E402
@@ -283,6 +288,8 @@ class TestMatcherAndMargin(unittest.TestCase):
         # 미개봉 새상품(id=1)만 채택되고, 개봉(id=3), 미표기/중고의심(id=4), 중고(id=5)는 전부 제외!
         self.assertEqual(matched["daangn_listing_count"], 1)
         self.assertEqual(matched["daangn_excluded_used_count"], 3)
+        self.assertEqual(matched["daangn_total_listings"], 5)
+        self.assertGreaterEqual(matched["daangn_recent_14d_count"], 0)
         self.assertEqual(matched["daangn_median_price"], 76000)
 
         # 당근 실매물이 네이버보다 싸게 풀린 함정 상품 검증 (예: 한미양행 콘드로이친 사례)
@@ -339,6 +346,71 @@ class TestMatcherAndMargin(unittest.TestCase):
             smap,
         )
         self.assertIsNone(skipped.get("costco_offline_price"))
+
+    def test_demand_volume_and_liquidity_scoring(self) -> None:
+        # 1) 네이버 HTML에서 구매·리뷰·찜 수 추출 및 집계 검증
+        fake_naver = (
+            '{"nvMid":"12345","productName":"오쏘몰 이뮨 멀티비타민 30개입",'
+            '"discountedSalePrice":74900,"salePrice":80000,"mallName":"공식몰",'
+            '"purchaseCount":37145,"totalReviewCount":102091,"averageReviewScore":4.9,'
+            '"isOverseaProduct":false,"shoppingExtraInfo":{"deliveryPrice":74900,"keepCount":8377},'
+            '"productUrl":{"pcUrl":"https://smartstore.naver.com/test/1"}}'
+        )
+        parsed = parse_naver_search_html(fake_naver)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["purchaseCount"], 37145)
+        self.assertEqual(parsed[0]["reviewCount"], 102091)
+        self.assertEqual(parsed[0]["keepCount"], 8377)
+
+        matched = match_best_naver_prices(
+            costco_name="오쏘몰 이뮨 멀티비타민 30개입",
+            costco_brand="오쏘몰",
+            costco_price=72900,
+            candidates=parsed,
+        )
+        self.assertTrue(matched["matched"])
+        self.assertEqual(matched["naver_purchase_count"], 37145)
+        self.assertEqual(matched["naver_review_count"], 102091)
+        self.assertEqual(matched["naver_keep_count"], 8377)
+
+        # 2) 점수 산출 단조성 및 라벨 검증
+        hot = compute_liquidity_metrics(
+            naver_purchase_count=15000,
+            naver_review_count=40000,
+            naver_keep_count=5000,
+            naver_seller_count=5,
+            daangn_total_listings=24,
+            daangn_recent_14d_count=14,
+            daangn_new_listing_count=4,
+        )
+        self.assertGreaterEqual(hot["naver_demand_score"], 85)
+        self.assertGreaterEqual(hot["daangn_demand_score"], 90)
+        self.assertGreaterEqual(hot["liquidity_score"], 85)
+        self.assertIn("초고속", hot["liquidity_label"])
+
+        slow = compute_liquidity_metrics(
+            naver_purchase_count=0,
+            naver_review_count=3,
+            naver_keep_count=1,
+            naver_seller_count=1,
+            daangn_total_listings=0,
+            daangn_recent_14d_count=0,
+            daangn_new_listing_count=0,
+        )
+        self.assertLess(slow["liquidity_score"], hot["liquidity_score"])
+        self.assertEqual(compute_naver_demand_score(0, 0, 0, 0), 0)
+        self.assertEqual(compute_daangn_demand_score(0, 0, 0), 0)
+
+        # 3) 당근 무관 매물 노이즈 제외 검증
+        noisy_articles = [
+            {"id": "1", "title": "스탠리 퀜처 텀블러 887ml 미개봉 새상품", "price": 39000, "content": "새상품", "created_at": "2099-01-01", "boosted_at": "2099-01-01"},
+            {"id": "2", "title": "스탠리 퀜처 텀블러 887ml 중고", "price": 25000, "content": "사용감 있음", "created_at": "2099-01-01", "boosted_at": "2099-01-01"},
+            {"id": "3", "title": "전혀 무관한 자전거 헬멧 팝니다", "price": 30000, "content": "직거래", "created_at": "2099-01-01", "boosted_at": "2099-01-01"},
+        ]
+        d_res = match_daangn_market_prices("스탠리 퀜처 텀블러 887ml", "스탠리", 34900, noisy_articles)
+        self.assertEqual(d_res["daangn_total_listings"], 2)
+        self.assertEqual(d_res["daangn_recent_14d_count"], 2)
+        self.assertEqual(d_res["daangn_listing_count"], 1)
 
     def test_bulk_text_parser(self) -> None:
         sample_txt = """
@@ -422,6 +494,17 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertTrue(all(it["category"] != "건강기능식품" for it in no_hff_items))
         self.assertTrue(all("건강기능식품" not in (it.get("legal_warning_law") or "") for it in no_hff_items))
         self.assertLess(len(no_hff_items), len(items) + 5)
+
+        r_liq = requests.get(
+            f"{self.base_url}/api/products?filter_status=allowed&sort=liquidity_desc", timeout=5
+        )
+        self.assertEqual(r_liq.status_code, 200)
+        liq_items = r_liq.json()["items"]
+        self.assertGreater(len(liq_items), 0)
+        self.assertIn("liquidity_score", liq_items[0])
+        self.assertIn("naver_demand_score", liq_items[0])
+        self.assertIn("daangn_demand_score", liq_items[0])
+        self.assertGreaterEqual(liq_items[0]["liquidity_score"], liq_items[-1]["liquidity_score"])
 
         # 3) Product detail & offline price patch
         r_det = requests.get(f"{self.base_url}/api/products/{first_id}", timeout=5)

@@ -20,6 +20,7 @@ from .costco_sources import (
 )
 from .daangn_client import get_daangn_client
 from .db import Database, utc_now_iso
+from .demand import compute_liquidity_metrics
 from .filters import evaluate_product_eligibility
 from .margin import calculate_margin
 from .naver_client import NaverShoppingClient
@@ -243,13 +244,19 @@ class SyncService:
             if not record.get("image_url") and matched.get("matched_image"):
                 record["image_url"] = matched["matched_image"]
 
-            # 당근마켓 실매물 시세 파싱 (네이버 최저가가 코스트코가보다 높아 마진 여지가 있는 후보만 조회해 속도 5배 최적화)
+            # 당근마켓 실매물 시세 파싱 (매장 실매입가/추정가 대비 네이버 시세가 높아 마진 여지가 있는 후보만 조회)
             costco_p = int(raw["costco_price"])
             naver_p = int(matched["naver_lowest_price"] or 0)
+            off_disc = float(settings.get("costco_offline_discount_pct", 10.0) or 0.0)
+            eff_store_p = (
+                int(raw["costco_offline_price"])
+                if raw.get("costco_offline_price")
+                else int(costco_p * (1.0 - off_disc / 100.0))
+            )
             should_fetch_daangn = (
                 allow_live_naver
                 and bool(settings.get("enable_daangn_fetch", True))
-                and (naver_p > costco_p)
+                and (naver_p > eff_store_p)
             )
             daangn_res = get_daangn_client().match_product(
                 costco_name=raw["name"],
@@ -264,6 +271,17 @@ class SyncService:
             record["daangn_avg_price"] = daangn_res["daangn_avg_price"]
             record["daangn_top_listings"] = daangn_res["daangn_top_listings"]
             record["daangn_search_url"] = daangn_res["daangn_search_url"]
+
+            liq = compute_liquidity_metrics(
+                naver_purchase_count=int(matched.get("naver_purchase_count") or 0),
+                naver_review_count=int(matched.get("naver_review_count") or 0),
+                naver_keep_count=int(matched.get("naver_keep_count") or 0),
+                naver_seller_count=int(matched.get("naver_seller_count") or 0),
+                daangn_total_listings=int(daangn_res.get("daangn_total_listings") or 0),
+                daangn_recent_14d_count=int(daangn_res.get("daangn_recent_14d_count") or 0),
+                daangn_new_listing_count=int(daangn_res.get("daangn_listing_count") or 0),
+            )
+            record.update(liq)
 
             margin = calculate_margin(
                 costco_online_price=costco_p,
@@ -294,6 +312,7 @@ class SyncService:
             record.setdefault("daangn_avg_price", 0)
             record.setdefault("daangn_top_listings", [])
             record.setdefault("daangn_search_url", "")
+            record.update(compute_liquidity_metrics())
             record["sale_price_source"] = "none"
             record["expected_sale_price"] = 0
             record["net_profit"] = 0
@@ -376,7 +395,19 @@ class SyncService:
                             naver_lowest_price=int(matched["naver_lowest_price"]),
                             costco_offline_price=prod.get("costco_offline_price"),
                             match_confidence=float(matched["match_confidence"]),
+                            daangn_median_price=int(prod.get("daangn_median_price") or 0),
+                            daangn_min_price=int(prod.get("daangn_min_price") or 0),
+                            daangn_listing_count=int(prod.get("daangn_listing_count") or 0),
                             settings=settings,
+                        )
+                        liq = compute_liquidity_metrics(
+                            naver_purchase_count=int(matched.get("naver_purchase_count") or 0),
+                            naver_review_count=int(matched.get("naver_review_count") or 0),
+                            naver_keep_count=int(matched.get("naver_keep_count") or 0),
+                            naver_seller_count=int(matched.get("naver_seller_count") or 0),
+                            daangn_total_listings=int(prod.get("daangn_total_listings") or 0),
+                            daangn_recent_14d_count=int(prod.get("daangn_recent_14d_count") or 0),
+                            daangn_new_listing_count=int(prod.get("daangn_listing_count") or 0),
                         )
                         self.db.update_product_fields(
                             prod["id"],
@@ -392,6 +423,8 @@ class SyncService:
                                     matched["top_matches"], ensure_ascii=False
                                 ),
                                 "naver_source": matched["naver_source"],
+                                **liq,
+                                "sale_price_source": margin["sale_price_source"],
                                 "expected_sale_price": margin["expected_sale_price"],
                                 "net_profit": margin["net_profit"],
                                 "net_margin_rate": margin["net_margin_rate"],
@@ -719,6 +752,16 @@ class SyncService:
             settings=settings,
         )
 
+        liq = compute_liquidity_metrics(
+            naver_purchase_count=int(matched.get("naver_purchase_count") or 0),
+            naver_review_count=int(matched.get("naver_review_count") or 0),
+            naver_keep_count=int(matched.get("naver_keep_count") or 0),
+            naver_seller_count=int(matched.get("naver_seller_count") or 0),
+            daangn_total_listings=int(daangn_res.get("daangn_total_listings") or 0),
+            daangn_recent_14d_count=int(daangn_res.get("daangn_recent_14d_count") or 0),
+            daangn_new_listing_count=int(daangn_res.get("daangn_listing_count") or 0),
+        )
+
         saved_id = None
         if save_to_db:
             code_hash = hashlib.md5(name.encode("utf-8")).hexdigest()[:8].upper()
@@ -758,6 +801,7 @@ class SyncService:
                 "daangn_avg_price": daangn_res["daangn_avg_price"],
                 "daangn_top_listings": daangn_res["daangn_top_listings"],
                 "daangn_search_url": daangn_res["daangn_search_url"],
+                **liq,
                 "sale_price_source": margin["sale_price_source"],
                 "expected_sale_price": margin["expected_sale_price"],
                 "net_profit": margin["net_profit"],
@@ -780,6 +824,7 @@ class SyncService:
                 "effective_naver_price": effective_naver_price,
             },
             "daangn": daangn_res,
+            "liquidity": liq,
             "margin": margin,
             "saved_product_id": saved_id,
         }

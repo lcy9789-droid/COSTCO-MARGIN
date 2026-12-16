@@ -143,7 +143,10 @@ def parse_naver_search_html(
                 "maker": "",
                 "link": link,
                 "image": image_url,
+                "purchaseCount": int(found_obj.get("purchaseCount") or 0),
                 "reviewCount": int(found_obj.get("totalReviewCount") or 0),
+                "keepCount": int(extra.get("keepCount") or 0),
+                "reviewScore": float(found_obj.get("averageReviewScore") or 0.0),
                 "isOversea": bool(found_obj.get("isOverseaProduct")),
             }
         )
@@ -432,6 +435,10 @@ class NaverShoppingClient:
             "matched_url": naver_search_url,
             "matched_image": "",
             "top_matches": [],
+            "naver_purchase_count": 0,
+            "naver_review_count": 0,
+            "naver_keep_count": 0,
+            "naver_seller_count": 0,
             "naver_source": "not_found",
             "search_query": query,
             "search_url": naver_search_url,

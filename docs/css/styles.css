@@ -650,6 +650,144 @@ body {
   background: #f76707;
 }
 
+.bar-fill.liquidity {
+  background: linear-gradient(90deg, #4f46e5, #0ea5e9);
+}
+
+/* 거래량·회전율 배지 및 카드 미니 바 */
+.badge-liq-high {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.badge-liq-fast {
+  background: rgba(249, 115, 22, 0.14);
+  color: #c2410c;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+}
+
+.badge-liq-mid {
+  background: rgba(59, 130, 246, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.badge-liq-low {
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge-liq-high {
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+  }
+  .badge-liq-fast {
+    background: rgba(249, 115, 22, 0.2);
+    color: #fdba74;
+  }
+  .badge-liq-mid {
+    background: rgba(59, 130, 246, 0.2);
+    color: #93c5fd;
+  }
+}
+
+.demand-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.demand-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.demand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.demand-score-naver {
+  color: var(--naver-green);
+  font-weight: 800;
+}
+
+.demand-score-daangn {
+  color: var(--primary);
+  font-weight: 800;
+}
+
+.demand-mini-track {
+  height: 5px;
+  background: rgba(128, 128, 128, 0.18);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.demand-mini-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.demand-mini-fill.naver {
+  background: var(--naver-green);
+}
+
+.demand-mini-fill.daangn {
+  background: var(--primary);
+}
+
+.demand-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.demand-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.demand-metric-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 8px;
+  text-align: center;
+}
+
+.demand-metric-box span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.demand-metric-box strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
 .star-btn {
   border: none;
   background: transparent;

@@ -7,6 +7,7 @@ import re
 import statistics
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import quote
@@ -204,7 +205,8 @@ def parse_daangn_search_html(html_text: str) -> list[dict[str, Any]]:
                 )
                 content = str(a.get("content") or "")
                 status = str(a.get("status") or "Ongoing")
-                created_at = str(a.get("createdAt") or a.get("boostedAt") or "")[:10]
+                created_at = str(a.get("createdAt") or "")[:10]
+                boosted_at = str(a.get("boostedAt") or created_at)[:10]
                 articles.append(
                     {
                         "id": aid,
@@ -214,6 +216,7 @@ def parse_daangn_search_html(html_text: str) -> list[dict[str, Any]]:
                         "region": region_name,
                         "content": content[:300],
                         "created_at": created_at,
+                        "boosted_at": boosted_at,
                         "url": full_url,
                         "thumbnail": str(a.get("thumbnail") or ""),
                     }
@@ -353,6 +356,44 @@ def _score_daangn_article(
     return round(max(0.0, min(100.0, score)), 1), is_unopened, "ok"
 
 
+def _is_relevant_daangn_article(
+    costco_name: str,
+    costco_brand: str,
+    art: dict[str, Any],
+) -> bool:
+    """당근 검색 결과 중 해당 코스트코 상품과 실제로 관련된 매물인지 판별 (중고/새상품 모두 거래량에 포함)."""
+    title = str(art.get("title") or "")
+    content = str(art.get("content") or "")
+    if not title:
+        return False
+    combined = f"{title} {content}".lower()
+    norm_c = normalize_title(costco_name)
+    norm_d = normalize_title(title)
+    tok_c = _tokenize(norm_c)
+    tok_d = _tokenize(norm_d)
+    if not tok_c or not tok_d:
+        return False
+    overlap = tok_c & tok_d
+    if not overlap:
+        return False
+    if len(tok_c) >= 3:
+        recall = len(overlap) / len(tok_c)
+        brand_l = (costco_brand or "").lower().strip()
+        return recall >= 0.25 or (bool(brand_l) and brand_l in combined and len(overlap) >= 1)
+    return True
+
+
+def _count_recent_active_articles(articles: list[dict[str, Any]], days: int = 14) -> int:
+    """최근 N일 내 신규 등록 또는 끌올된 당근 활성 매물 수 집계."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    cnt = 0
+    for art in articles:
+        latest = max(str(art.get("created_at") or ""), str(art.get("boosted_at") or ""))
+        if latest and latest >= cutoff:
+            cnt += 1
+    return cnt
+
+
 def match_daangn_market_prices(
     costco_name: str,
     costco_brand: str,
@@ -362,9 +403,14 @@ def match_daangn_market_prices(
     min_confidence: float = 52.0,
     require_unopened: bool = True,
 ) -> dict[str, Any]:
-    """당근 매물 중 중고/개봉 매물을 전면 제외하고, 동일 규격 '미개봉 새상품' 시세만 산출."""
+    """당근 매물 중 중고/개봉 매물을 전면 제외하고, 동일 규격 '미개봉 새상품' 시세 및 당근 거래량 지표 산출."""
     scored: list[dict[str, Any]] = []
     excluded_used_count = 0
+    relevant_articles = [
+        art for art in articles if _is_relevant_daangn_article(costco_name, costco_brand, art)
+    ]
+    total_listings = len(relevant_articles)
+    recent_14d_count = _count_recent_active_articles(relevant_articles, days=14)
 
     for art in articles:
         conf, is_unopened, code = _score_daangn_article(
@@ -396,6 +442,8 @@ def match_daangn_market_prices(
             "found": False,
             "daangn_listing_count": 0,
             "daangn_excluded_used_count": excluded_used_count,
+            "daangn_total_listings": total_listings,
+            "daangn_recent_14d_count": recent_14d_count,
             "daangn_min_price": 0,
             "daangn_median_price": 0,
             "daangn_avg_price": 0,
@@ -418,6 +466,8 @@ def match_daangn_market_prices(
         "found": True,
         "daangn_listing_count": len(tight),
         "daangn_excluded_used_count": excluded_used_count,
+        "daangn_total_listings": total_listings,
+        "daangn_recent_14d_count": recent_14d_count,
         "daangn_min_price": min_p,
         "daangn_median_price": med_p,
         "daangn_avg_price": avg_p,
@@ -494,6 +544,8 @@ class DaangnMarketClient:
                 "found": False,
                 "daangn_listing_count": 0,
                 "daangn_excluded_used_count": 0,
+                "daangn_total_listings": 0,
+                "daangn_recent_14d_count": 0,
                 "daangn_min_price": 0,
                 "daangn_median_price": 0,
                 "daangn_avg_price": 0,
