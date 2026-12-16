@@ -1036,15 +1036,31 @@
 
   function buildDealCardHtml(p) {
     const offDiscPct = Number((state.summary && state.summary.costco_offline_discount_pct) ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
-    const isOfflineManual = Boolean(p.costco_offline_price);
-    const isOfflineEst = !isOfflineManual && offDiscPct > 0;
-    const effectiveCostco = isOfflineManual
-      ? p.costco_offline_price
+    const hasOfflinePrice = Boolean(p.costco_offline_price && Number(p.costco_offline_price) > 0);
+    const isVerifiedStore = hasOfflinePrice && p.offline_price_source === "weeklycoco_store";
+    const isManualStore = hasOfflinePrice && !isVerifiedStore;
+    const isOfflineEst = !hasOfflinePrice && offDiscPct > 0;
+    const effectiveCostco = hasOfflinePrice
+      ? Number(p.costco_offline_price)
       : isOfflineEst
       ? roundMarketPrice(p.costco_price * (1 - offDiscPct / 100))
       : p.costco_price;
-    const costcoLabel = isOfflineManual ? "코스트코 매장" : isOfflineEst ? `매장추정(-${Math.round(offDiscPct)}%)` : "코스트코 온라인";
-    const costcoSub = isOfflineEst
+    const costcoLabel = isVerifiedStore
+      ? "🏷️ 실제 매장가"
+      : isManualStore
+      ? "코스트코 매장"
+      : isOfflineEst
+      ? `매장추정(-${Math.round(offDiscPct)}%)`
+      : "코스트코 온라인";
+    const costcoSub = isVerifiedStore
+      ? p.source_type === "costco_offline_live"
+        ? "매장전용 특가"
+        : p.costco_price > effectiveCostco
+        ? `온라인 ${won(p.costco_price)}`
+        : p.offline_price_date
+        ? `제보 ${p.offline_price_date}`
+        : "매장 가격표 확인"
+      : isOfflineEst
       ? `온라인 ${won(p.costco_price)}`
       : p.costco_regular_price > p.costco_price
       ? `정가 ${won(p.costco_regular_price)}`
@@ -1054,7 +1070,11 @@
       p.is_on_sale && p.costco_discount > 0
         ? `<span class="badge badge-sale">-${won(p.costco_discount)} 할인</span>`
         : "";
-    const offlineBadge = isOfflineManual ? `<span class="badge badge-B">매장가 입력</span>` : "";
+    const offlineBadge = isVerifiedStore
+      ? `<span class="badge badge-store-verified">🏷️ 실제 매장가</span>`
+      : isManualStore
+      ? `<span class="badge badge-B">✏️ 매장가 입력</span>`
+      : "";
     const legalBadge = buildLegalBadgeHtml(p);
     const cardExtraCls = p.legal_warning_level === "PROHIBITED" ? "legal-prohibited" : "";
     const weightTxt = p.weight_kg ? `${Number(p.weight_kg).toFixed(1)}kg` : "상온";
@@ -1147,12 +1167,16 @@
     const shipping = Number(summary.shipping_cost || 0);
     const feeRate = Number(summary.platform_fee_rate || 0);
     const offDiscPct = Number(summary.costco_offline_discount_pct ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
-    const effectiveCostco = p.costco_offline_price
-      ? p.costco_offline_price
+    const hasOfflineP = Boolean(p.costco_offline_price && Number(p.costco_offline_price) > 0);
+    const isVerifiedOff = hasOfflineP && p.offline_price_source === "weeklycoco_store";
+    const effectiveCostco = hasOfflineP
+      ? Number(p.costco_offline_price)
       : offDiscPct > 0
       ? roundMarketPrice(p.costco_price * (1 - offDiscPct / 100))
       : p.costco_price;
-    const costcoModalLabel = p.costco_offline_price
+    const costcoModalLabel = isVerifiedOff
+      ? `(🏷️ 실제 매장 제보가${p.offline_price_date ? ` · ${p.offline_price_date}` : ""})`
+      : hasOfflineP
       ? "(직접입력 매장가)"
       : offDiscPct > 0
       ? `(매장추정 -${Math.round(offDiscPct)}% · 온라인 ${won(p.costco_price)})`
@@ -1218,6 +1242,12 @@
     const costcoLinkHtml = p.costco_url
       ? `<a href="${esc(p.costco_url)}" target="_blank" rel="noopener" class="meta-pill" style="color:var(--costco-blue);font-weight:700;text-decoration:none;">🛒 코스트코 페이지 ↗</a>`
       : "";
+    const priceTagLinkHtml = p.offline_price_tag_url
+      ? `<a href="${esc(p.offline_price_tag_url)}" target="_blank" rel="noopener" class="meta-pill" style="background:rgba(0,93,170,0.12);color:var(--costco-blue);font-weight:700;text-decoration:none;">🏷️ 실제 매장 가격표 사진 ↗</a>`
+      : "";
+    const weeklyCocoLinkHtml = p.offline_source_url
+      ? `<a href="${esc(p.offline_source_url)}" target="_blank" rel="noopener" class="meta-pill" style="color:var(--text);font-weight:700;text-decoration:none;">📊 주간코코 매장가 이력 ↗</a>`
+      : "";
 
     const legalAlertHtml = buildLegalAlertBoxHtml(p);
     const daangnCompareBarHtml =
@@ -1241,6 +1271,8 @@
           <span class="meta-pill">✅ ${esc(p.exclude_reason || "상온/휴대 가능")}</span>
           ${p.weight_kg ? `<span class="meta-pill">⚖️ ${Number(p.weight_kg).toFixed(2)}kg</span>` : ""}
           ${p.dimension_sum_cm ? `<span class="meta-pill">📐 세변합 ${Math.round(p.dimension_sum_cm)}cm</span>` : ""}
+          ${priceTagLinkHtml}
+          ${weeklyCocoLinkHtml}
           ${costcoLinkHtml}
         </div>
       </div>
@@ -1379,6 +1411,7 @@
       const navVal = $("#modalNaverPrice").value.trim();
       const payload = {
         costco_offline_price: offVal ? Number(offVal) : null,
+        offline_price_source: offVal ? "manual" : "",
       };
       if (navVal && Number(navVal) > 0) {
         payload.naver_lowest_price = Number(navVal);

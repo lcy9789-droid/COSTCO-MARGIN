@@ -22,6 +22,7 @@ from backend.filters import evaluate_product_eligibility  # noqa: E402
 from backend.margin import calculate_margin, generate_karrot_post  # noqa: E402
 from backend.matcher import match_best_naver_prices  # noqa: E402
 from backend.naver_client import parse_naver_search_html  # noqa: E402
+from backend.offline_price_client import enrich_item_with_offline_price, parse_weeklycoco_html  # noqa: E402
 
 
 class TestFilterEngine(unittest.TestCase):
@@ -307,6 +308,37 @@ class TestMatcherAndMargin(unittest.TestCase):
         )
         self.assertEqual(m_naver["sale_price_source"], "naver_ratio")
         self.assertGreater(m_naver["net_profit"], 5000)
+
+    def test_weeklycoco_offline_price_parser_and_enrich(self) -> None:
+        fake_rsc = (
+            'self.__next_f.push([1,"[{\\"id\\":\\"abc-1\\",\\"name\\":\\"그레인온 카무트 효소\\",'
+            '\\"product_code\\":\\"670174\\",\\"last_price\\":21590,\\"original_price\\":26990,'
+            '\\"discount_price\\":5400,\\"source_type\\":\\"store\\",\\"is_online_only\\":false,'
+            '\\"image_url\\":\\"https://weeklycoco.kr/storage/v1/object/public/price-tags/tag1.webp\\",'
+            '\\"updated_at\\":\\"2026-12-15T01:00:00Z\\"},'
+            '{\\"id\\":\\"abc-2\\",\\"name\\":\\"온라인전용상품\\",\\"product_code\\":\\"999999\\",'
+            '\\"last_price\\":19900,\\"source_type\\":\\"online\\",\\"is_online_only\\":true}]"])'
+        )
+        smap = parse_weeklycoco_html(fake_rsc)
+        self.assertIn("670174", smap)
+        self.assertNotIn("999999", smap)
+        self.assertEqual(smap["670174"]["store_price"], 21590)
+        self.assertTrue(smap["670174"]["is_verified_store"])
+
+        # 온라인가(23,590원)보다 저렴한 실제 매장가(21,590원) 정상 결합
+        enriched = enrich_item_with_offline_price(
+            {"costco_code": "COSTCO-670174", "name": "그레인온 카무트", "costco_price": 23590},
+            smap,
+        )
+        self.assertEqual(enriched["costco_offline_price"], 21590)
+        self.assertEqual(enriched["offline_price_source"], "weeklycoco_store")
+
+        # 오래된 비싼 과거가(21,590원 > 현재 온라인 추가할인가 19,000원)는 안전하게 무시
+        skipped = enrich_item_with_offline_price(
+            {"costco_code": "COSTCO-670174", "name": "그레인온 카무트", "costco_price": 19000},
+            smap,
+        )
+        self.assertIsNone(skipped.get("costco_offline_price"))
 
     def test_bulk_text_parser(self) -> None:
         sample_txt = """

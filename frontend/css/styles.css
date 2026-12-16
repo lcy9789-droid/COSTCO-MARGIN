@@ -564,6 +564,20 @@ body {
   color: #ffffff;
 }
 
+.badge-store-verified {
+  background: rgba(0, 93, 170, 0.14);
+  color: #005daa;
+  border: 1px solid rgba(0, 93, 170, 0.32);
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge-store-verified {
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+}
+
 .badge-legal-caution {
   background: #fff3bf;
   color: #9c6500;

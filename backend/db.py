@@ -157,6 +157,10 @@ class Database:
                 ("legal_warning_badge", "TEXT DEFAULT ''"),
                 ("legal_warning_law", "TEXT DEFAULT ''"),
                 ("legal_warning_message", "TEXT DEFAULT ''"),
+                ("offline_price_source", "TEXT DEFAULT ''"),
+                ("offline_price_date", "TEXT DEFAULT ''"),
+                ("offline_price_tag_url", "TEXT DEFAULT ''"),
+                ("offline_source_url", "TEXT DEFAULT ''"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
@@ -220,17 +224,23 @@ class Database:
             existing = None
             if costco_code:
                 existing = conn.execute(
-                    "SELECT id, costco_offline_price, is_watched, user_note, manual_override FROM products WHERE costco_code = ?",
+                    "SELECT id, costco_offline_price, offline_price_source, is_watched, user_note, manual_override FROM products WHERE costco_code = ?",
                     (costco_code,),
                 ).fetchone()
 
             if existing:
                 pid = existing["id"]
-                offline_price = (
-                    data["costco_offline_price"]
-                    if "costco_offline_price" in data and data["costco_offline_price"] is not None
-                    else existing["costco_offline_price"]
-                )
+                # 사용자가 직접 입력한 매장가('manual')는 최우선 보존, 아니면 최신 제보가 자동 반영
+                if existing["offline_price_source"] == "manual" and data.get("offline_price_source") != "manual":
+                    offline_price = existing["costco_offline_price"]
+                    offline_source = "manual"
+                elif data.get("costco_offline_price") not in (None, "", 0):
+                    offline_price = int(data["costco_offline_price"])
+                    offline_source = data.get("offline_price_source") or existing["offline_price_source"] or "weeklycoco_store"
+                else:
+                    offline_price = existing["costco_offline_price"]
+                    offline_source = existing["offline_price_source"] or ""
+
                 manual_override = existing["manual_override"]
                 filter_status = data.get("filter_status", "allowed")
                 if manual_override in ("allowed", "excluded"):
@@ -241,6 +251,7 @@ class Database:
                     UPDATE products SET
                         name=?, brand=?, category=?, subcategory=?, storage_type=?, source_type=?,
                         costco_price=?, costco_regular_price=?, costco_discount=?, costco_offline_price=?,
+                        offline_price_source=?, offline_price_date=?, offline_price_tag_url=?, offline_source_url=?,
                         costco_url=?, image_url=?, weight_kg=?, dimension_sum_cm=?, description=?, is_on_sale=?,
                         filter_status=?, filter_category=?, exclude_reason=?,
                         naver_lowest_price=?, naver_median_price=?, naver_match_confidence=?,
@@ -265,6 +276,10 @@ class Database:
                         int(data.get("costco_regular_price", 0) or 0),
                         int(data.get("costco_discount", 0) or 0),
                         offline_price,
+                        offline_source,
+                        data.get("offline_price_date", ""),
+                        data.get("offline_price_tag_url", ""),
+                        data.get("offline_source_url", ""),
                         data.get("costco_url", ""),
                         data.get("image_url", ""),
                         data.get("weight_kg"),
@@ -312,6 +327,7 @@ class Database:
                     INSERT INTO products (
                         costco_code, name, brand, category, subcategory, storage_type, source_type,
                         costco_price, costco_regular_price, costco_discount, costco_offline_price,
+                        offline_price_source, offline_price_date, offline_price_tag_url, offline_source_url,
                         costco_url, image_url, weight_kg, dimension_sum_cm, description, is_on_sale,
                         filter_status, filter_category, exclude_reason, manual_override,
                         naver_lowest_price, naver_median_price, naver_match_confidence,
@@ -325,6 +341,7 @@ class Database:
                         grade, deal_score, is_watched, user_note, last_synced_at, created_at, updated_at
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -351,6 +368,10 @@ class Database:
                         int(data.get("costco_regular_price", 0) or 0),
                         int(data.get("costco_discount", 0) or 0),
                         data.get("costco_offline_price"),
+                        data.get("offline_price_source", ""),
+                        data.get("offline_price_date", ""),
+                        data.get("offline_price_tag_url", ""),
+                        data.get("offline_source_url", ""),
                         data.get("costco_url", ""),
                         data.get("image_url", ""),
                         data.get("weight_kg"),
@@ -502,6 +523,10 @@ class Database:
     def update_product_fields(self, product_id: int, fields: dict[str, Any]) -> dict[str, Any] | None:
         allowed_cols = {
             "costco_offline_price",
+            "offline_price_source",
+            "offline_price_date",
+            "offline_price_tag_url",
+            "offline_source_url",
             "costco_price",
             "is_watched",
             "user_note",

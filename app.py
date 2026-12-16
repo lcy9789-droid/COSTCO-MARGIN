@@ -240,7 +240,12 @@ def make_handler(ctx: AppContext):
                         recalc_margin = False
                         if "costco_offline_price" in body:
                             val = body["costco_offline_price"]
-                            updates["costco_offline_price"] = int(val) if val not in (None, "", 0) else None
+                            if val not in (None, "", 0):
+                                updates["costco_offline_price"] = int(val)
+                                updates["offline_price_source"] = "manual"
+                            else:
+                                updates["costco_offline_price"] = None
+                                updates["offline_price_source"] = ""
                             recalc_margin = True
                         if "naver_lowest_price" in body and int(body["naver_lowest_price"] or 0) > 0:
                             updates["naver_lowest_price"] = int(body["naver_lowest_price"])

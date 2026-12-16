@@ -23,6 +23,7 @@ from .db import Database, utc_now_iso
 from .filters import evaluate_product_eligibility
 from .margin import calculate_margin
 from .naver_client import NaverShoppingClient
+from .offline_price_client import enrich_item_with_offline_price, get_offline_price_client
 
 
 class SyncService:
@@ -454,6 +455,27 @@ class SyncService:
                             is_live_costco = True
                         else:
                             notes.append(live_res["message"])
+                    # 주간코코 실제 오프라인 매장 가격표 결합 + 매장 전용 특가 병합
+                    if is_live_costco and allow_live_naver:
+                        off_cli = get_offline_price_client()
+                        store_map = off_cli.get_store_price_map()
+                        if store_map:
+                            items_to_process = [
+                                enrich_item_with_offline_price(it, store_map) for it in items_to_process
+                            ]
+                            matched_off = sum(
+                                1 for it in items_to_process if it.get("offline_price_source") == "weeklycoco_store"
+                            )
+                            existing_nums = {
+                                str(it.get("costco_code", "")).replace("COSTCO-", "") for it in items_to_process
+                            }
+                            store_extras = off_cli.get_store_only_items(
+                                existing_codes=existing_nums, max_extra=35, store_map=store_map
+                            )
+                            items_to_process.extend(store_extras)
+                            notes.append(
+                                f"실제 매장 제보가 {matched_off}건 매칭 + 매장전용 특가 {len(store_extras)}건 추가"
+                            )
                     if not items_to_process and source_mode == "auto":
                         items_to_process.extend(SAMPLE_COSTCO_CATALOG)
                         source_label = "sample_catalog"

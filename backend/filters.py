@@ -684,7 +684,7 @@ def parse_physical_specs(
         if specs.weight_kg is None or specs.liquid_liters > specs.weight_kg:
             specs.weight_kg = round(specs.liquid_liters, 2)
 
-    # 3) 치수 추출 (예: 120 x 60 x 75 cm 또는 1200x600x750mm)
+    # 3) 치수 추출 (예: 120 x 60 x 75 cm 또는 1200x600x750mm, 또는 대형 단일 높이 1.5M / 1.8M)
     if specs.dimension_sum_cm is None:
         m_cm = re.search(
             r"(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(cm|mm)",
@@ -695,6 +695,18 @@ def parse_physical_specs(
             unit = m_cm.group(4)
             divisor = 10.0 if unit == "mm" else 1.0
             specs.dimension_sum_cm = round((a + b + c) / divisor, 1)
+        else:
+            # 대형 단일 높이/길이 (예: 트리/장식 높이 1.8M, 1.2M) - 케이블/호일/랩 등 길이는 제외
+            cable_or_roll = any(
+                k in lower for k in ("케이블", "충전선", "멀티탭", "호일", "쿠킹호일", "랩 ", "테이프", "치실", "리본", "롤")
+            )
+            if not cable_or_roll:
+                m_meter = re.search(r"(?:높이|길이|전고|폭|크기)?\s*(\d+(?:\.\d+)?)\s*(?:m|미터)(?![a-z])", lower)
+                if m_meter:
+                    m_val = float(m_meter.group(1))
+                    if 1.1 <= m_val <= 4.5:
+                        # 한 변만 1.1m 이상이면 포장 세 변 합은 최소 130cm 이상
+                        specs.dimension_sum_cm = round(m_val * 100.0 + 30.0, 1)
 
     # 4) 화면 크기 / 인치 추출 (TV, 모니터, 대형 캐리어)
     m_inch = re.search(r"(\d{2,3})\s*(?:인치|형|inch|\")", lower)

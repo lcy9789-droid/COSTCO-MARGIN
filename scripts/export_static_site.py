@@ -23,6 +23,7 @@ from backend.db import Database, utc_now_iso  # noqa: E402
 from backend.filters import evaluate_product_eligibility  # noqa: E402
 from backend.margin import calculate_margin  # noqa: E402
 from backend.naver_client import NaverShoppingClient, NaverWebScraper  # noqa: E402
+from backend.offline_price_client import enrich_item_with_offline_price, get_offline_price_client  # noqa: E402
 from backend.sync_service import SyncService  # noqa: E402
 
 DOCS_DIR = ROOT / "docs"
@@ -106,6 +107,10 @@ def _evaluate_one_item(
         "costco_regular_price": int(raw.get("costco_regular_price") or raw["costco_price"]),
         "costco_discount": int(raw.get("costco_discount") or 0),
         "costco_offline_price": raw.get("costco_offline_price"),
+        "offline_price_source": raw.get("offline_price_source", ""),
+        "offline_price_date": raw.get("offline_price_date", ""),
+        "offline_price_tag_url": raw.get("offline_price_tag_url", ""),
+        "offline_source_url": raw.get("offline_source_url", ""),
         "costco_url": raw.get("costco_url", ""),
         "image_url": raw.get("image_url", ""),
         "weight_kg": dec.specs.weight_kg,
@@ -179,10 +184,14 @@ def _evaluate_one_item(
     if not rec["image_url"] and rec["naver_matched_image"]:
         rec["image_url"] = rec["naver_matched_image"]
 
-    # 매장 추정가 기준으로 마진 여지가 있는 후보에 대해 당근 새상품 실매물 파싱
+    # 실제 매장 제보가가 있으면 그 가격 기준, 없으면 매장 추정가 기준으로 당근 파싱 대상 판별
     off_disc = float(settings.get("costco_offline_discount_pct", 10.0) or 0.0)
-    est_store_price = int(rec["costco_price"] * (1.0 - off_disc / 100.0))
-    should_daangn = rec["naver_lowest_price"] > int(est_store_price * 1.05)
+    eff_store_price = (
+        int(rec["costco_offline_price"])
+        if rec.get("costco_offline_price")
+        else int(rec["costco_price"] * (1.0 - off_disc / 100.0))
+    )
+    should_daangn = rec["naver_lowest_price"] > int(eff_store_price * 1.05)
 
     daangn_res = daangn.match_product(
         costco_name=rec["name"],
@@ -235,6 +244,17 @@ def build_live_snapshot(max_items: int = 260, workers: int = 6) -> dict[str, Any
 
     if live_res.get("ok") and live_res.get("items"):
         raw_items = live_res["items"]
+        # 주간코코 실제 오프라인 매장 가격표 결합 + 매장 전용 특가 추가
+        off_cli = get_offline_price_client()
+        store_map = off_cli.get_store_price_map(force_refresh=True)
+        if store_map:
+            raw_items = [enrich_item_with_offline_price(it, store_map) for it in raw_items]
+            matched_off = sum(1 for it in raw_items if it.get("offline_price_source") == "weeklycoco_store")
+            existing_nums = {str(it.get("costco_code", "")).replace("COSTCO-", "") for it in raw_items}
+            extras = off_cli.get_store_only_items(existing_codes=existing_nums, max_extra=40, store_map=store_map)
+            raw_items.extend(extras)
+            source_note += f" + 주간코코 실제매장가 {matched_off}건 매칭 · 매장전용 특가 {len(extras)}건 추가"
+            print(f"🏷️ 주간코코 오프라인 매장 가격표 {len(store_map)}개 로드 → {matched_off}건 매칭 + 매장전용 {len(extras)}건 추가")
     else:
         prev_items = load_existing_snapshot_products()
         if prev_items:
