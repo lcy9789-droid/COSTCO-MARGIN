@@ -1,12 +1,12 @@
-const CACHE_NAME = "costco-margin-v3";
+const CACHE_NAME = "costco-margin-v4";
 const SHELL_ASSETS = [
-  "/",
-  "/index.html",
-  "/manifest.json",
-  "/css/styles.css",
-  "/js/app.js",
-  "/icons/icon-192.svg",
-  "/icons/icon-512.svg",
+  "./",
+  "./index.html",
+  "./manifest.json",
+  "./css/styles.css",
+  "./js/app.js",
+  "./icons/icon-192.svg",
+  "./icons/icon-512.svg",
 ];
 
 self.addEventListener("install", (event) => {
@@ -29,8 +29,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return;
 
-  // API는 네트워크 우선, 오프라인 시 캐시 폴백
-  if (url.pathname.startsWith("/api/")) {
+  // API 및 실시간 스냅샷 JSON은 네트워크 우선
+  if (url.pathname.includes("/api/") || url.pathname.endsWith("snapshot.json")) {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
@@ -43,7 +43,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 정적 앱 셸은 캐시 우선 + 백그라운드 갱신
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const fetchPromise = fetch(event.request)

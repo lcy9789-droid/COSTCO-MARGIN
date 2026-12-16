@@ -54,7 +54,601 @@
     toastTimer = setTimeout(() => el.classList.add("hidden"), duration);
   }
 
+  // ---------- Hybrid API (Live Backend OR GitHub Pages Static Mode) ----------
+  const STATIC_LS = {
+    settings: "cmh_settings_v1",
+    overrides: "cmh_overrides_v1",
+    customProducts: "cmh_custom_products_v1",
+    ledger: "cmh_ledger_v1",
+  };
+
+  const staticRuntime = {
+    enabled: false,
+    loaded: false,
+    snapshot: null,
+    products: [],
+    syncLogs: [],
+    settings: null,
+  };
+
+  function lsRead(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function lsWrite(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
+  }
+
+  function staticDefaultSettings(snapSettings) {
+    return {
+      naver_fetch_mode: "web_direct",
+      auto_update_enabled: true,
+      auto_update_interval_min: 60,
+      costco_fetch_count: 120,
+      exclude_oversea_naver: true,
+      trade_mode: "direct",
+      size_filter_mode: "direct",
+      resale_price_ratio: 0.9,
+      shipping_cost: 0,
+      platform_fee_rate: 0.0,
+      costco_offline_discount_pct: 0.0,
+      max_weight_kg_direct: 8.0,
+      max_weight_kg_parcel: 5.0,
+      custom_exclude_keywords: "",
+      karrot_location: "직거래 희망 (장소 협의 가능)",
+      ...(snapSettings || {}),
+    };
+  }
+
+  function staticEvalMargin(p, s) {
+    const offDisc = Number(s.costco_offline_discount_pct || 0);
+    let effCostco = Number(p.costco_price || 0);
+    if (p.costco_offline_price && Number(p.costco_offline_price) > 0) {
+      effCostco = Number(p.costco_offline_price);
+    } else if (offDisc > 0 && effCostco > 0) {
+      effCostco = roundMarketPrice(effCostco * (1 - offDisc / 100));
+    }
+    const naverLow = Number(p.naver_lowest_price || 0);
+    const ratio = Number(s.resale_price_ratio || 0.9);
+    const ship = Number(s.shipping_cost || 0);
+    const feeRate = Number(s.platform_fee_rate || 0);
+    const conf = Number(p.naver_match_confidence || 0);
+    if (effCostco <= 0 || naverLow <= 0) {
+      return {
+        effective_costco_price: effCostco,
+        expected_sale_price: 0,
+        gross_spread: 0,
+        net_profit: 0,
+        net_margin_rate: 0,
+        grade: "C",
+        deal_score: 0,
+      };
+    }
+    const expected = roundMarketPrice(naverLow * ratio);
+    const fee = Math.round(expected * feeRate);
+    const spread = naverLow - effCostco;
+    const net = expected - effCostco - ship - fee;
+    const roi = Number(((net / effCostco) * 100).toFixed(1));
+    let grade = "C";
+    if (net >= 15000 && roi >= 18 && conf >= 65) grade = "S";
+    else if (net >= 8000 && roi >= 12 && conf >= 55) grade = "A";
+    else if (net >= 4000 && roi >= 7) grade = "B";
+    const score = Number(
+      (
+        Math.min(45, Math.max(0, (net / 30000) * 45)) +
+        Math.min(35, Math.max(0, (roi / 35) * 35)) +
+        Math.min(20, Math.max(0, (conf / 100) * 20))
+      ).toFixed(1)
+    );
+    return {
+      effective_costco_price: effCostco,
+      expected_sale_price: expected,
+      gross_spread: spread,
+      net_profit: net,
+      net_margin_rate: roi,
+      grade,
+      deal_score: score,
+    };
+  }
+
+  function staticCheckEligibility(name, category, weightKg, s) {
+    const low = `${name} ${category || ""}`.toLowerCase();
+    const customKws = String(s.custom_exclude_keywords || "")
+      .split(",")
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
+    for (const kw of customKws) {
+      if (low.includes(kw)) {
+        return { allowed: false, status: "excluded", category_code: "CUSTOM", reason: `사용자 제외 키워드 일치: '${kw}'` };
+      }
+    }
+    const safeHints = ["크림", "앰플", "세럼", "밀크씨슬", "오메가3", "아보카도 오일", "에어팟", "마누카"];
+    const isSafe = safeHints.some((h) => low.includes(h));
+    const perishKws = [
+      "소고기", "한우", "삼겹살", "목살", "갈비", "닭고기", "생연어", "연어 필렛", "고등어", "초밥", "생선",
+      "생딸기", "딸기", "샤인머스캣", "블루베리", "치즈케이크", "케이크", "베이커리", "냉장", "냉동", "만두", "두부", "우유", "요거트",
+    ];
+    if (!isSafe) {
+      for (const kw of perishKws) {
+        if (low.includes(kw)) {
+          return { allowed: false, status: "excluded", category_code: "PERISHABLE", reason: `신선식품 제외 (${kw})` };
+        }
+      }
+    }
+    const bulkyKws = [
+      "소파", "리클라이너", "매트리스", "침대", "책상", "식탁", "철제 선반", "냉장고", "세탁기", "건조기",
+      "tv", "인덕션 4구", "인덕션 3구", "타이어", "화장지", "두루마리", "30롤", "생수", "20kg", "10kg", "무선 청소기", "청소기",
+    ];
+    for (const kw of bulkyKws) {
+      if (low.includes(kw)) {
+        return { allowed: false, status: "excluded", category_code: "BULKY", reason: `부피/운반불가 제외 (${kw})` };
+      }
+    }
+    const maxW = s.size_filter_mode === "parcel" ? Number(s.max_weight_kg_parcel || 5) : Number(s.max_weight_kg_direct || 8);
+    if (weightKg && Number(weightKg) > maxW) {
+      return { allowed: false, status: "excluded", category_code: "BULKY", reason: `중량초과 제외 (${weightKg}kg > ${maxW}kg)` };
+    }
+    return { allowed: true, status: "allowed", category_code: "OK", reason: "통과 (상온/휴대 가능 규격)" };
+  }
+
+  function staticMakeKarrotPost(p, s) {
+    const sale = Number(p.expected_sale_price || 0);
+    const naver = Number(p.naver_lowest_price || 0);
+    const save = Math.max(0, naver - sale);
+    const loc = s.karrot_location || "직거래 희망 (장소 협의 가능)";
+    const title = `[새상품] ${p.name} (미개봉)`;
+    const compare = naver > sale && save >= 1000 ? `• 네이버 최저가(${naver.toLocaleString("ko-KR")}원)보다 ${save.toLocaleString("ko-KR")}원 저렴하게 내놓습니다!\n` : "";
+    const body =
+      `코스트코에서 구매한 정품 미개봉 새상품입니다.\n필요하신 분 저렴하게 가져가세요!\n\n` +
+      `• 판매가: ${sale.toLocaleString("ko-KR")}원\n${compare}` +
+      `• 상태: 완전 미개봉 새제품 (보관 상태 깨끗함)\n` +
+      `• 거래방식: ${loc}\n• 비대면 문고리 거래도 가능합니다.\n\n편하게 채팅 주세요 :)`;
+    return { title, body, full_text: `${title}\n\n${body}` };
+  }
+
+  function staticRebuildProducts() {
+    const snap = staticRuntime.snapshot || { products: [], sync_logs: [] };
+    const overrides = lsRead(STATIC_LS.overrides, {});
+    const customs = lsRead(STATIC_LS.customProducts, []);
+    const s = staticRuntime.settings;
+
+    const merged = [...(snap.products || []), ...customs].map((raw) => {
+      const ov = overrides[String(raw.id)] || {};
+      const p = { ...raw, ...ov };
+      // 기본 제외/통과 상태 + 사용자 커스텀 키워드/무게 재평가
+      let filterStatus = p.filter_status || "allowed";
+      let filterCat = p.filter_category || "OK";
+      let excludeReason = p.exclude_reason || "";
+      if (filterStatus === "allowed") {
+        const recheck = staticCheckEligibility(p.name, p.category, p.weight_kg, s);
+        if (!recheck.allowed) {
+          filterStatus = "excluded";
+          filterCat = recheck.category_code;
+          excludeReason = recheck.reason;
+        }
+      }
+      if (p.manual_override === "allowed" || p.manual_override === "excluded") {
+        filterStatus = p.manual_override;
+      }
+      const m = staticEvalMargin(p, s);
+      return {
+        ...p,
+        filter_status: filterStatus,
+        filter_category: filterCat,
+        exclude_reason: excludeReason,
+        expected_sale_price: m.expected_sale_price,
+        net_profit: m.net_profit,
+        net_margin_rate: m.net_margin_rate,
+        gross_spread: m.gross_spread,
+        grade: m.grade,
+        deal_score: m.deal_score,
+      };
+    });
+    staticRuntime.products = merged;
+    staticRuntime.syncLogs = snap.sync_logs || [];
+  }
+
+  async function ensureStaticLoaded(forceReload = false) {
+    if (staticRuntime.loaded && !forceReload) return;
+    const url = `./data/snapshot.json?t=${Date.now()}`;
+    const resp = await fetch(url, { cache: "no-store" });
+    if (!resp.ok) throw new Error("스냅샷 데이터를 불러올 수 없습니다.");
+    staticRuntime.snapshot = await resp.json();
+    const savedSettings = lsRead(STATIC_LS.settings, null);
+    staticRuntime.settings = {
+      ...staticDefaultSettings(staticRuntime.snapshot.default_settings),
+      ...(savedSettings || {}),
+    };
+    staticRebuildProducts();
+    staticRuntime.loaded = true;
+  }
+
+  async function handleStaticApi(path, options = {}) {
+    await ensureStaticLoaded(false);
+    const method = (options.method || "GET").toUpperCase();
+    const parsed = new URL(path, window.location.origin);
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    const qs = parsed.searchParams;
+    const body = options.body ? (typeof options.body === "string" ? JSON.parse(options.body) : options.body) : {};
+    const s = staticRuntime.settings;
+
+    if (pathname === "/api/summary") {
+      const all = staticRuntime.products;
+      const allowed = all.filter((p) => p.filter_status === "allowed");
+      const profitable = allowed.filter((p) => p.net_profit > 0);
+      const excl = all.filter((p) => p.filter_status === "excluded");
+      const catCounts = {};
+      profitable.forEach((p) => {
+        catCounts[p.category] = (catCounts[p.category] || 0) + 1;
+      });
+      const categories = Object.entries(catCounts)
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count);
+      const genAt = (staticRuntime.snapshot && staticRuntime.snapshot.generated_at) || "";
+      return {
+        ok: true,
+        naver_fetch_mode: "web_direct",
+        naver_configured: true,
+        static_mode: true,
+        trade_mode: s.trade_mode,
+        resale_price_ratio: s.resale_price_ratio,
+        shipping_cost: s.shipping_cost,
+        platform_fee_rate: s.platform_fee_rate,
+        size_filter_mode: s.size_filter_mode,
+        sync_status: {
+          running: false,
+          stage: "done",
+          auto_update_enabled: true,
+          auto_update_interval_min: 60,
+          next_auto_run_at: "",
+          finished_at: genAt,
+          live_product_count: all.length,
+        },
+        stats: {
+          total_products: all.length,
+          allowed_count: allowed.length,
+          profitable_count: profitable.length,
+          excluded_count: excl.length,
+          excluded_perishable: excl.filter((p) => p.filter_category === "PERISHABLE").length,
+          excluded_bulky: excl.filter((p) => p.filter_category === "BULKY").length,
+          excluded_other: excl.filter((p) => !["PERISHABLE", "BULKY"].includes(p.filter_category)).length,
+          s_grade_count: allowed.filter((p) => p.grade === "S").length,
+          a_grade_count: allowed.filter((p) => p.grade === "A").length,
+          watched_count: all.filter((p) => p.is_watched).length,
+          top_profit: allowed.reduce((mx, p) => Math.max(mx, p.net_profit || 0), 0),
+          categories,
+          last_sync: staticRuntime.syncLogs[0] || null,
+        },
+      };
+    }
+
+    if (pathname === "/api/products") {
+      const fStatus = qs.get("filter_status") || "allowed";
+      const cat = qs.get("category") || "";
+      const q = (qs.get("q") || "").trim().toLowerCase();
+      const onlySale = qs.get("only_on_sale") === "1";
+      const onlyWatch = qs.get("only_watched") === "1";
+      const minP = qs.get("min_profit");
+      const sort = qs.get("sort") || "profit_desc";
+      const limit = Number(qs.get("limit") || 120);
+
+      let list = staticRuntime.products.slice();
+      if (fStatus === "allowed" || fStatus === "excluded") list = list.filter((p) => p.filter_status === fStatus);
+      if (cat && cat !== "전체") list = list.filter((p) => p.category === cat);
+      if (q) list = list.filter((p) => `${p.name} ${p.brand} ${p.category} ${p.naver_matched_title}`.toLowerCase().includes(q));
+      if (onlySale) list = list.filter((p) => p.is_on_sale);
+      if (onlyWatch) list = list.filter((p) => p.is_watched);
+      if (minP !== null && minP !== "" && !Number.isNaN(Number(minP))) {
+        list = list.filter((p) => Number(p.net_profit) >= Number(minP));
+      }
+      const sorters = {
+        profit_desc: (a, b) => b.net_profit - a.net_profit || b.deal_score - a.deal_score,
+        margin_desc: (a, b) => b.net_margin_rate - a.net_margin_rate || b.net_profit - a.net_profit,
+        score_desc: (a, b) => b.deal_score - a.deal_score || b.net_profit - a.net_profit,
+        spread_desc: (a, b) => b.gross_spread - a.gross_spread,
+        price_asc: (a, b) => a.costco_price - b.costco_price,
+      };
+      list.sort(sorters[sort] || sorters.profit_desc);
+      return { ok: true, count: list.length, items: list.slice(0, limit) };
+    }
+
+    const mProd = pathname.match(/^\/api\/products\/(\d+)$/);
+    if (mProd) {
+      const pid = Number(mProd[1]);
+      if (method === "GET") {
+        const prod = staticRuntime.products.find((p) => Number(p.id) === pid);
+        if (!prod) return { ok: false, error: "상품을 찾을 수 없습니다." };
+        return { ok: true, item: { ...prod, karrot_post: staticMakeKarrotPost(prod, s) } };
+      }
+      if (method === "PATCH") {
+        const overrides = lsRead(STATIC_LS.overrides, {});
+        const prev = overrides[String(pid)] || {};
+        overrides[String(pid)] = { ...prev, ...body };
+        lsWrite(STATIC_LS.overrides, overrides);
+        staticRebuildProducts();
+        const prod = staticRuntime.products.find((p) => Number(p.id) === pid);
+        return { ok: true, item: prod };
+      }
+    }
+
+    if (pathname === "/api/sync/status") {
+      return {
+        ok: true,
+        status: {
+          running: false,
+          stage: "done",
+          auto_update_enabled: true,
+          auto_update_interval_min: 60,
+          message: `GitHub Actions 자동 업데이트 스냅샷 (${(staticRuntime.snapshot?.generated_at || "").slice(0, 16).replace("T", " ")})`,
+        },
+      };
+    }
+
+    if (pathname === "/api/sync" && method === "POST") {
+      await ensureStaticLoaded(true);
+      const genAt = (staticRuntime.snapshot?.generated_at || "").slice(0, 16).replace("T", " ");
+      return {
+        ok: true,
+        started: false,
+        already_running: false,
+        message: `최신 자동 업데이트 스냅샷을 불러왔습니다! (갱신시각: ${genAt})`,
+      };
+    }
+
+    if (pathname === "/api/sync-logs") {
+      return { ok: true, items: staticRuntime.syncLogs };
+    }
+
+    if (pathname === "/api/settings") {
+      if (method === "GET") {
+        return { ok: true, settings: s };
+      }
+      if (method === "PUT") {
+        const next = { ...s, ...body };
+        if (body.apply_preset && body.trade_mode === "direct") {
+          next.shipping_cost = 0;
+          next.platform_fee_rate = 0;
+          next.size_filter_mode = "direct";
+        } else if (body.apply_preset && body.trade_mode === "parcel") {
+          next.shipping_cost = 3500;
+          next.platform_fee_rate = 0.035;
+          next.size_filter_mode = "parcel";
+        }
+        staticRuntime.settings = next;
+        lsWrite(STATIC_LS.settings, next);
+        staticRebuildProducts();
+        return {
+          ok: true,
+          settings: next,
+          recalculated: {
+            allowed_count: staticRuntime.products.filter((p) => p.filter_status === "allowed").length,
+            excluded_count: staticRuntime.products.filter((p) => p.filter_status === "excluded").length,
+          },
+        };
+      }
+    }
+
+    if (pathname === "/api/settings/test-naver") {
+      return {
+        ok: true,
+        message: `GitHub Pages 자동 업데이트 연결 정상! (최근 자동 파싱: ${(staticRuntime.snapshot?.generated_at || "").slice(0, 16).replace("T", " ")})`,
+      };
+    }
+
+    if (pathname === "/api/quick-check" && method === "POST") {
+      const name = String(body.name || "").trim();
+      const costcoPrice = Number(body.costco_price || 0);
+      const naverOv = Number(body.naver_price_override || 0);
+      const filter = staticCheckEligibility(name, "", null, s);
+      // 기존 스냅샷에서 유사 상품 네이버가 참조
+      const similar = staticRuntime.products.find((p) =>
+        p.name.toLowerCase().includes(name.toLowerCase().slice(0, 6))
+      );
+      const effNaver = naverOv > 0 ? naverOv : similar ? Number(similar.naver_lowest_price || 0) : 0;
+      const margin = staticEvalMargin(
+        { costco_price: costcoPrice, costco_offline_price: costcoPrice, naver_lowest_price: effNaver, naver_match_confidence: effNaver ? 90 : 0 },
+        s
+      );
+      const searchUrl = `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(name)}`;
+      let savedId = null;
+      if (body.save_to_db) {
+        const customs = lsRead(STATIC_LS.customProducts, []);
+        savedId = 900000 + customs.length + 1;
+        customs.push({
+          id: savedId,
+          name,
+          brand: name.split(" ")[0] || "",
+          category: "매장직접입력",
+          costco_price: costcoPrice,
+          costco_offline_price: costcoPrice,
+          costco_regular_price: costcoPrice,
+          costco_discount: 0,
+          is_on_sale: false,
+          filter_status: filter.status,
+          filter_category: filter.category_code,
+          exclude_reason: filter.reason,
+          naver_lowest_price: effNaver,
+          naver_match_confidence: effNaver ? 90 : 0,
+          naver_matched_title: name,
+          naver_matched_url: searchUrl,
+          naver_top_matches: [],
+          naver_source: naverOv > 0 ? "manual_override" : "naver_web_live",
+        });
+        lsWrite(STATIC_LS.customProducts, customs);
+        staticRebuildProducts();
+      }
+      return {
+        ok: true,
+        name,
+        category: "매장현장입력",
+        filter,
+        naver: {
+          effective_naver_price: effNaver,
+          match_confidence: effNaver ? 90 : 0,
+          search_url: searchUrl,
+        },
+        margin,
+        saved_product_id: savedId,
+      };
+    }
+
+    if (pathname === "/api/import/bulk" && method === "POST") {
+      const lines = String(body.text || "")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const customs = lsRead(STATIC_LS.customProducts, []);
+      const results = [];
+      let allowedCnt = 0;
+      let excludedCnt = 0;
+      lines.forEach((line) => {
+        const norm = line.replace(/(\d),(\d{3})(?!\d)/g, "$1$2").replace(/(\d),(\d{3})(?!\d)/g, "$1$2");
+        const m = norm.match(/^(.+?)[,|\t\s]+(\d{3,})\s*(?:원|₩)?/);
+        if (!m) return;
+        const name = m[1].trim();
+        const price = Number(m[2]);
+        const dec = staticCheckEligibility(name, "", null, s);
+        const id = 900000 + customs.length + 1;
+        customs.push({
+          id,
+          name,
+          brand: name.split(" ")[0] || "",
+          category: "일괄등록",
+          costco_price: price,
+          costco_regular_price: price,
+          costco_discount: 0,
+          is_on_sale: false,
+          filter_status: dec.status,
+          filter_category: dec.category_code,
+          exclude_reason: dec.reason,
+          naver_lowest_price: 0,
+          naver_match_confidence: 0,
+          naver_matched_url: `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(name)}`,
+          naver_top_matches: [],
+          naver_source: "manual_override",
+        });
+        if (dec.allowed) allowedCnt++;
+        else excludedCnt++;
+        results.push({ id, name, filter_status: dec.status, exclude_reason: dec.reason, grade: "C", net_profit: 0 });
+      });
+      lsWrite(STATIC_LS.customProducts, customs);
+      staticRebuildProducts();
+      return {
+        ok: results.length > 0,
+        allowed_count: allowedCnt,
+        excluded_count: excludedCnt,
+        message: `일괄 필터링 ${results.length}건 완료 (통과 ${allowedCnt}건 / 제외 ${excludedCnt}건 · 상세에서 네이버 링크 확인 가능)`,
+        results,
+      };
+    }
+
+    if (pathname === "/api/ledger") {
+      let items = lsRead(STATIC_LS.ledger, []);
+      if (method === "POST") {
+        const entry = {
+          id: Date.now(),
+          product_name: body.product_name,
+          buy_price: Number(body.buy_price),
+          target_sell_price: Number(body.target_sell_price || 0),
+          actual_sell_price: body.actual_sell_price ? Number(body.actual_sell_price) : null,
+          shipping_cost: Number(body.shipping_cost || 0),
+          fee_cost: Number(body.fee_cost || 0),
+          quantity: Math.max(1, Number(body.quantity || 1)),
+          status: body.status || "stocked",
+          channel: body.channel || "당근 직거래",
+          bought_at: new Date().toISOString(),
+          sold_at: null,
+        };
+        items.unshift(entry);
+        lsWrite(STATIC_LS.ledger, items);
+        return { ok: true, item: entry };
+      }
+      let realized = 0,
+        invested = 0,
+        expected = 0,
+        soldCnt = 0,
+        stockCnt = 0;
+      items = items.map((it) => {
+        const qty = Math.max(1, Number(it.quantity || 1));
+        const cost = (Number(it.shipping_cost || 0) + Number(it.fee_cost || 0)) * qty;
+        const buyTot = Number(it.buy_price) * qty;
+        if (it.status === "sold" && it.actual_sell_price) {
+          const prof = Number(it.actual_sell_price) * qty - buyTot - cost;
+          realized += prof;
+          soldCnt += qty;
+          return { ...it, profit: prof };
+        }
+        const prof = it.target_sell_price ? Number(it.target_sell_price) * qty - buyTot - cost : 0;
+        expected += prof;
+        invested += buyTot;
+        stockCnt += qty;
+        return { ...it, profit: prof };
+      });
+      return {
+        ok: true,
+        items,
+        summary: {
+          stocked_count: stockCnt,
+          sold_count: soldCnt,
+          inventory_invested: invested,
+          realized_profit: realized,
+          expected_inventory_profit: expected,
+        },
+      };
+    }
+
+    const mLed = pathname.match(/^\/api\/ledger\/(\d+)$/);
+    if (mLed) {
+      const lid = Number(mLed[1]);
+      let items = lsRead(STATIC_LS.ledger, []);
+      if (method === "PATCH") {
+        items = items.map((it) =>
+          Number(it.id) === lid
+            ? { ...it, ...body, sold_at: body.status === "sold" ? new Date().toISOString() : it.sold_at }
+            : it
+        );
+        lsWrite(STATIC_LS.ledger, items);
+        return { ok: true, item: items.find((it) => Number(it.id) === lid) };
+      }
+      if (method === "DELETE") {
+        items = items.filter((it) => Number(it.id) !== lid);
+        lsWrite(STATIC_LS.ledger, items);
+        return { ok: true };
+      }
+    }
+
+    return { ok: false, error: `Unsupported static endpoint: ${pathname}` };
+  }
+
+  async function detectHostingMode() {
+    if (window.location.hostname.endsWith("github.io") || window.location.protocol === "file:") {
+      staticRuntime.enabled = true;
+      await ensureStaticLoaded(false);
+      return;
+    }
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (!r.ok) {
+        staticRuntime.enabled = true;
+        await ensureStaticLoaded(false);
+      }
+    } catch (_) {
+      staticRuntime.enabled = true;
+      await ensureStaticLoaded(false);
+    }
+  }
+
   async function api(path, options = {}) {
+    if (staticRuntime.enabled) {
+      return handleStaticApi(path, options);
+    }
     const opts = {
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
@@ -104,7 +698,7 @@
   // ---------- PWA Setup ----------
   function initPwa() {
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
@@ -175,7 +769,10 @@
     // 자동 업데이트 안내 표시
     const autoLabel = $("#autoScheduleLabel");
     if (autoLabel) {
-      if (syncSt.auto_update_enabled) {
+      if (data.static_mode) {
+        const upTxt = syncSt.finished_at ? ` · 최근 ${syncSt.finished_at.slice(5, 16).replace("T", " ")}` : "";
+        autoLabel.textContent = `⚡ 매시간 자동 업데이트${upTxt}`;
+      } else if (syncSt.auto_update_enabled) {
         const nextTxt = syncSt.next_auto_run_at ? ` · 다음 ${syncSt.next_auto_run_at.slice(11, 16)}` : "";
         autoLabel.textContent = `⚡ ${syncSt.auto_update_interval_min || 60}분마다 자동갱신${nextTxt}`;
       } else {
@@ -785,6 +1382,16 @@
     }
     try {
       const res = await api("/api/sync", { method: "POST", body: { mode, async: true } });
+      if (staticRuntime.enabled) {
+        if (box) {
+          box.classList.add("ok");
+          box.textContent = `✅ ${res.message}`;
+        }
+        showToast(res.message || "최신 데이터를 불러왔습니다!");
+        await loadSummary();
+        await loadDeals();
+        return;
+      }
       showToast(res.already_running ? "이미 자동 업데이트가 진행 중입니다" : "⚡ 실시간 코스트코·네이버 파싱 시작!");
       if (res.status) {
         updateLiveSyncBanner(res.status);
@@ -1254,6 +1861,7 @@
     initSettingsTab();
 
     try {
+      await detectHostingMode();
       const setRes = await api("/api/settings");
       state.settings = setRes.settings;
       await loadSummary();

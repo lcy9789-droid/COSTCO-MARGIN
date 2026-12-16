@@ -1,0 +1,26 @@
+{
+  "name": "코스트코 마진 헌터 - C2C 시세비교",
+  "short_name": "코스트코마진",
+  "description": "코스트코 가격과 네이버 최저가를 자동 비교해 당근 C2C 고마진 상품을 찾아주는 앱 (신선·대형 자동 제외)",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4F6F9",
+  "theme_color": "#FF6F0F",
+  "lang": "ko-KR",
+  "icons": [
+    {
+      "src": "./icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

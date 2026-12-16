@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FF6F0F" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="코스트코마진" />
+  <title>코스트코 마진 헌터 | 네이버 최저가 비교 · 당근 C2C 리셀</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon-192.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.svg" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 상단 고정 헤더 -->
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand-wrap">
+          <img src="./icons/icon-192.svg" alt="앱 로고" class="brand-icon" />
+          <div>
+            <h1 class="brand-title">코스트코 마진 헌터</h1>
+            <p class="brand-sub">네이버 최저가 비교 · 당근 C2C</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="tradeModeToggle" class="pill-btn mode-pill" title="거래 방식 전환 (직거래 ↔ 택배)">
+            🥕 직거래
+          </button>
+          <span id="naverStatusBadge" class="status-dot live" title="API 키 불필요 · 네이버 실시간 직접 웹 파싱">
+            실시간 파싱
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- PWA 홈 화면 설치 배너 (설치 가능할 때만 표시) -->
+    <div id="installBanner" class="install-banner hidden">
+      <span>📱 스마트폰 홈 화면에 앱처럼 설치해보세요!</span>
+      <div class="install-actions">
+        <button id="btnInstallPwa" class="btn btn-primary btn-xs">설치</button>
+        <button id="btnDismissInstall" class="btn btn-ghost btn-xs">닫기</button>
+      </div>
+    </div>
+
+    <!-- 메인 컨텐츠 영역 -->
+    <main class="app-main">
+      <!-- ================= TAB 1: 꿀매 탐색 ================= -->
+      <section id="tab-deals" class="tab-panel active">
+        <!-- 실시간 자동 업데이트 진행 배너 -->
+        <div id="liveSyncBanner" class="sync-banner hidden">
+          <div class="row-between">
+            <span id="liveSyncText" class="sync-banner-text">🔄 코스트코·네이버 실시간 파싱 중...</span>
+            <span id="liveSyncCounter" class="sync-banner-count">0/0</span>
+          </div>
+          <div class="sync-progress-track">
+            <div id="liveSyncProgressFill" class="sync-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <!-- KPI 요약 카드 -->
+        <div class="kpi-grid">
+          <div class="kpi-card highlight" id="kpiDeals">
+            <span class="kpi-label">플러스 마진 상품</span>
+            <strong class="kpi-value" id="statHighGrade">-</strong>
+            <span class="kpi-meta" id="statAllowedTotal">손해 상품 자동 숨김</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">최고 예상 순이익</span>
+            <strong class="kpi-value profit-text" id="statTopProfit">-</strong>
+            <span class="kpi-meta" id="statMarginBasis">최저가 90% · 직거래</span>
+          </div>
+          <button class="kpi-card clickable" id="btnOpenExcluded">
+            <span class="kpi-label">자동 제외됨 🛡️</span>
+            <strong class="kpi-value muted-text" id="statExcludedTotal">-</strong>
+            <span class="kpi-meta" id="statExcludedBreakdown">신선 0 · 부피 0</span>
+          </button>
+        </div>
+
+        <!-- 검색 및 필터 바 -->
+        <div class="search-controls">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="search" id="searchInput" placeholder="상품명, 브랜드 검색 (예: 오쏘몰, 세타필, 브리타)" />
+            <button id="btnClearSearch" class="clear-btn hidden" aria-label="검색어 지우기">✕</button>
+          </div>
+          <div class="control-row">
+            <select id="sortSelect" class="select-input" aria-label="정렬 기준">
+              <option value="profit_desc">순이익 높은순</option>
+              <option value="margin_desc">마진율(%) 높은순</option>
+              <option value="score_desc">추천점수 높은순</option>
+              <option value="spread_desc">네이버 차익 큰순</option>
+              <option value="price_asc">코스트코 저가순</option>
+            </select>
+            <select id="minProfitSelect" class="select-input" aria-label="최소 순이익">
+              <option value="1" selected>💰 플러스 마진만 (&gt;0원)</option>
+              <option value="3000">3천원 이상</option>
+              <option value="5000">5천원 이상</option>
+              <option value="10000">1만원 이상</option>
+              <option value="20000">2만원 이상</option>
+              <option value="">손해 포함 전체</option>
+            </select>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chkOnlySale" />
+              <span>할인만</span>
+            </label>
+          </div>
+          <!-- 카테고리 칩 -->
+          <div id="categoryChips" class="chip-scroll"></div>
+        </div>
+
+        <!-- 상품 리스트 -->
+        <div class="list-header">
+          <div>
+            <span id="dealsCountLabel" class="list-count">불러오는 중...</span>
+            <span id="autoScheduleLabel" class="auto-hint"></span>
+          </div>
+          <button id="btnQuickSync" class="btn btn-primary btn-xs">⚡ 지금 자동 갱신</button>
+        </div>
+        <div id="dealsList" class="deals-grid"></div>
+      </section>
+
+      <!-- ================= TAB 2: 매장 현장 계산기 ================= -->
+      <section id="tab-calc" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h2>🧮 코스트코 현장 마진 계산기</h2>
+            <p class="subtext">매장에서 본 상품명과 가격을 넣으면 신선·부피 자동 필터링 + 네이버 최저가 매칭 + 당근 순이익을 즉시 계산합니다.</p>
+          </div>
+
+          <div class="quick-presets">
+            <span class="preset-label">테스트 예시:</span>
+            <button class="chip-btn" data-calc-sample="오쏘몰 이뮨 멀티비타민 미네랄 30일분|79900">💊 오쏘몰(통과)</button>
+            <button class="chip-btn" data-calc-sample="노르웨이 생연어 필렛 1.5kg|46900">🐟 생연어(신선제외)</button>
+            <button class="chip-btn" data-calc-sample="커클랜드 바스 티슈 30롤 화장지|24990">🧻 30롤휴지(부피제외)</button>
+          </div>
+
+          <form id="quickCalcForm" class="form-stack">
+            <div class="form-group">
+              <label for="calcName">코스트코 상품명 (용량/개수 포함 권장)</label>
+              <input type="text" id="calcName" required placeholder="예: 에스트라 아토베리어 365 크림 100ml x 2개" />
+            </div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="calcCostcoPrice">코스트코 가격 (원)</label>
+                <input type="number" id="calcCostcoPrice" required min="500" step="100" placeholder="38900" />
+              </div>
+              <div class="form-group">
+                <label for="calcNaverOverride">네이버 최저가 (선택·직접입력)</label>
+                <input type="number" id="calcNaverOverride" min="0" step="100" placeholder="비우면 자동검색" />
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="calcSaveDb" checked />
+              <span>분석 후 꿀매 탐색 목록에 자동 저장</span>
+            </label>
+            <button type="submit" class="btn btn-primary btn-block" id="btnRunCalc">
+              ⚡ 필터 검사 &amp; 네이버 최저가 즉시 계산
+            </button>
+          </form>
+        </div>
+
+        <div id="calcResultArea" class="hidden"></div>
+      </section>
+
+      <!-- ================= TAB 3: 자동 수집 & 일괄 등록 ================= -->
+      <section id="tab-sync" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h2>🔄 코스트코 ↔ 네이버 실시간 직접 파싱</h2>
+            <p class="subtext">별도 API 키 없이 코스트코 공식 할인 상품과 네이버 최저가를 직접 검색·파싱해 자동 업데이트합니다.</p>
+          </div>
+          <div class="action-grid">
+            <button id="btnSyncAuto" class="btn btn-primary">
+              ⚡ 코스트코+네이버 실시간 수집
+            </button>
+            <button id="btnSyncNaver" class="btn btn-secondary">
+              🟢 네이버 최저가만 재파싱
+            </button>
+          </div>
+          <div id="syncResultBox" class="notice-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>📥 할인 리스트 / 매장 메모 일괄 매칭</h2>
+            <p class="subtext">코스트코 주간 할인 문자, 카페 할인표, 엑셀 목록을 그대로 붙여넣으세요. 한 번에 신선·부피 필터링과 네이버 최저가 비교를 끝냅니다.</p>
+          </div>
+          <div class="form-stack">
+            <div class="row-between">
+              <label for="bulkText">한 줄에 하나씩 입력 (<code>상품명, 가격</code> 또는 <code>상품명 29,900원</code>)</label>
+              <button type="button" id="btnFillBulkExample" class="btn btn-ghost btn-xs">예시 채우기</button>
+            </div>
+            <textarea id="bulkText" rows="6" placeholder="브리타 막스트라 프로 필터 6개입, 34900&#10;센트룸 멀티구미 160정 27,900원&#10;미국산 프라임 소고기 척아이롤 49,900원&#10;삼성 65인치 QLED TV 1,199,000원"></textarea>
+            <button id="btnBulkImport" class="btn btn-primary btn-block">
+              🚀 일괄 필터링 &amp; 네이버 자동 매칭 실행
+            </button>
+          </div>
+          <div id="bulkResultArea" class="hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>🕒 최근 동기화 기록</h3>
+          </div>
+          <div id="syncLogsList" class="logs-list"></div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 4: 찜 & 매입·판매 장부 ================= -->
+      <section id="tab-ledger" class="tab-panel">
+        <div class="subtab-bar">
+          <button class="subtab-btn active" data-subtab="watched">⭐ 찜한 꿀매 (<span id="watchedTabCount">0</span>)</button>
+          <button class="subtab-btn" data-subtab="journal">📒 매입·판매 장부</button>
+        </div>
+
+        <div id="subtab-watched" class="subtab-content active">
+          <div id="watchedList" class="deals-grid"></div>
+        </div>
+
+        <div id="subtab-journal" class="subtab-content">
+          <div class="kpi-grid ledger-kpi">
+            <div class="kpi-card highlight">
+              <span class="kpi-label">실현 순이익</span>
+              <strong class="kpi-value profit-text" id="ledgerRealized">0원</strong>
+              <span class="kpi-meta" id="ledgerSoldCount">판매완료 0건</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">보유재고 투자금</span>
+              <strong class="kpi-value" id="ledgerInvested">0원</strong>
+              <span class="kpi-meta" id="ledgerStockCount">보유 0건</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">재고 예상수익</span>
+              <strong class="kpi-value accent-text" id="ledgerExpected">0원</strong>
+              <span class="kpi-meta">목표가 기준</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row-between">
+              <h3>➕ 매입 내역 직접 추가</h3>
+              <button id="btnToggleLedgerForm" class="btn btn-outline btn-xs">열기/닫기</button>
+            </div>
+            <form id="ledgerAddForm" class="form-stack hidden" style="margin-top:12px;">
+              <div class="form-group">
+                <label for="ledgerName">상품명</label>
+                <input type="text" id="ledgerName" required placeholder="예: 오쏘몰 이뮨 30일분" />
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="ledgerBuy">매입가 (원)</label>
+                  <input type="number" id="ledgerBuy" required min="100" placeholder="79900" />
+                </div>
+                <div class="form-group">
+                  <label for="ledgerTarget">목표 판매가 (원)</label>
+                  <input type="number" id="ledgerTarget" min="0" placeholder="105000" />
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="ledgerQty">수량</label>
+                  <input type="number" id="ledgerQty" value="1" min="1" />
+                </div>
+                <div class="form-group">
+                  <label for="ledgerChannel">판매 채널</label>
+                  <select id="ledgerChannel" class="select-input full">
+                    <option value="당근 직거래">당근 직거래</option>
+                    <option value="당근 택배">당근 택배</option>
+                    <option value="번개장터">번개장터</option>
+                    <option value="중고나라">중고나라</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">장부에 기록</button>
+            </form>
+          </div>
+
+          <div id="ledgerList" class="ledger-list"></div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 5: 설정 & 필터 검수 ================= -->
+      <section id="tab-settings" class="tab-panel">
+        <!-- 자동 업데이트 & 직접 파싱 설정 (API 키 불필요!) -->
+        <div class="card">
+          <div class="card-head">
+            <h2>⚡ 자동 실시간 파싱 &amp; 스케줄 설정</h2>
+            <p class="subtext">API 키 발급 없이 앱이 직접 코스트코 할인 페이지와 네이버 검색 결과를 파싱해 주기적으로 자동 업데이트합니다.</p>
+          </div>
+          <div class="form-stack">
+            <label class="checkbox-row">
+              <input type="checkbox" id="setAutoUpdateEnabled" checked />
+              <span>백그라운드 자동 업데이트 켜기</span>
+            </label>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="setAutoInterval">자동 업데이트 주기</label>
+                <select id="setAutoInterval" class="select-input full">
+                  <option value="30">30분마다</option>
+                  <option value="60" selected>1시간마다 (추천)</option>
+                  <option value="180">3시간마다</option>
+                  <option value="360">6시간마다</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setCostcoCount">1회 코스트코 수집 수</label>
+                <select id="setCostcoCount" class="select-input full">
+                  <option value="60">60개 (빠름)</option>
+                  <option value="120" selected>120개 (추천)</option>
+                  <option value="180">180개 (넓게 탐색)</option>
+                </select>
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="setExcludeOversea" checked />
+              <span>네이버 해외직구 상품 제외 (국내 정품 시세 비교)</span>
+            </label>
+            <div class="action-grid">
+              <button type="button" id="btnTestNaver" class="btn btn-secondary">🔌 실시간 파싱 테스트</button>
+              <button type="button" id="btnSaveAutoSync" class="btn btn-primary">💾 자동수집 설정 저장</button>
+            </div>
+            <div id="naverTestMsg" class="notice-box hidden"></div>
+
+            <details class="guide-box">
+              <summary>🔧 고급 설정: 네이버 Open API 키 (선택사항 · 입력 안 해도 됨)</summary>
+              <div class="form-stack" style="margin-top:10px;">
+                <div class="form-group">
+                  <label for="setNaverId">Naver Client ID (선택)</label>
+                  <input type="text" id="setNaverId" autocomplete="off" placeholder="비워두면 자동 웹 직접 파싱 사용" />
+                </div>
+                <div class="form-group">
+                  <label for="setNaverSecret">Naver Client Secret (선택)</label>
+                  <input type="password" id="setNaverSecret" autocomplete="off" placeholder="비워두면 자동 웹 직접 파싱 사용" />
+                </div>
+                <button type="button" id="btnSaveNaver" class="btn btn-outline btn-xs">API 키 저장</button>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- 마진 & 부피 필터 기준 설정 -->
+        <div class="card">
+          <div class="card-head">
+            <h2>⚙️ 당근 C2C 마진 &amp; 제외 필터 설정</h2>
+          </div>
+          <form id="settingsForm" class="form-stack">
+            <div class="form-group">
+              <label>거래 방식 프리셋</label>
+              <div class="preset-radio-row">
+                <label class="radio-card">
+                  <input type="radio" name="trade_mode" value="direct" checked />
+                  <div>
+                    <strong>🥕 당근 동네 직거래</strong>
+                    <span>배송비 0원 · 수수료 0% · 휴대 가능(8kg/120cm)</span>
+                  </div>
+                </label>
+                <label class="radio-card">
+                  <input type="radio" name="trade_mode" value="parcel" />
+                  <div>
+                    <strong>📦 택배 거래 병행</strong>
+                    <span>택배비 3,500원 · 수수료 3.5% · 엄격 규격(5kg/100cm)</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="row-between">
+                <label for="setResaleRatio">당근 예상 판매가 (네이버 최저가 대비)</label>
+                <strong id="resaleRatioLabel" class="accent-text">90%</strong>
+              </div>
+              <input type="range" id="setResaleRatio" min="75" max="100" step="1" value="90" />
+              <span class="field-hint">네이버 최저가보다 10% 저렴하게(90%) 올리면 당근에서 빠르게 팔립니다.</span>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="setShippingCost">배송비 (원)</label>
+                <input type="number" id="setShippingCost" min="0" step="100" value="0" />
+              </div>
+              <div class="form-group">
+                <label for="setFeeRate">결제 수수료 (%)</label>
+                <input type="number" id="setFeeRate" min="0" max="20" step="0.1" value="0" />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="setOfflineDiscount">온라인→매장 추정할인 (%)</label>
+                <input type="number" id="setOfflineDiscount" min="0" max="25" step="1" value="0" />
+              </div>
+              <div class="form-group">
+                <label for="setMaxWeightDirect">직거래 최대 무게 (kg)</label>
+                <input type="number" id="setMaxWeightDirect" min="1" max="25" step="0.5" value="8" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="setCustomExclude">추가 제외 키워드 (쉼표 구분)</label>
+              <input type="text" id="setCustomExclude" placeholder="예: 유리병, 와인, 캠핑의자" />
+            </div>
+
+            <div class="form-group">
+              <label for="setKarrotLocation">당근 판매글 직거래 안내 문구</label>
+              <input type="text" id="setKarrotLocation" placeholder="예: 판교역 / 백현동 직거래 희망" />
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">
+              ✅ 설정 저장 및 전체 마진·필터 재계산
+            </button>
+          </form>
+        </div>
+
+        <!-- 자동 제외 상품 검수 목록 -->
+        <div class="card" id="excludedReviewCard">
+          <div class="row-between">
+            <div>
+              <h2>🛡️ 자동 제외된 상품 검수</h2>
+              <p class="subtext">고기·생선·신선식품과 부피/무게 초과 상품이 제대로 걸러졌는지 확인하세요.</p>
+            </div>
+            <span id="excludedBadgeCount" class="badge badge-muted">0건</span>
+          </div>
+          <div id="excludedList" class="excluded-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 하단 5탭 고정 내비게이션 -->
+    <nav class="bottom-nav" aria-label="메인 탭">
+      <button class="nav-item active" data-tab="deals">
+        <span class="nav-icon">🔥</span>
+        <span class="nav-label">꿀매탐색</span>
+      </button>
+      <button class="nav-item" data-tab="calc">
+        <span class="nav-icon">🧮</span>
+        <span class="nav-label">현장계산</span>
+      </button>
+      <button class="nav-item" data-tab="sync">
+        <span class="nav-icon">📥</span>
+        <span class="nav-label">자동수집</span>
+      </button>
+      <button class="nav-item" data-tab="ledger">
+        <span class="nav-icon">⭐</span>
+        <span class="nav-label">찜·장부</span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">필터·설정</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 상품 상세 바텀시트 모달 -->
+  <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div id="modalHeaderBadges" class="badge-row"></div>
+        <button id="btnCloseModal" class="icon-close" aria-label="닫기">✕</button>
+      </div>
+      <div id="modalBody" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="./js/app.js"></script>
+</body>
+</html>

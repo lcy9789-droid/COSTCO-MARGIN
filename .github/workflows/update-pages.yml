@@ -1,0 +1,44 @@
+name: Auto Update Costco & Naver Prices (GitHub Pages)
+
+on:
+  schedule:
+    # 매 정시(1시간마다) 자동 업데이트
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-data-update
+  cancel-in-progress: false
+
+jobs:
+  update-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch live Costco & Naver prices and rebuild docs/
+        run: python scripts/export_static_site.py --live --max-items 120
+
+      - name: Commit & push updated snapshot to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: auto-update live Costco & Naver prices [skip ci]"
+            git push
+          fi
