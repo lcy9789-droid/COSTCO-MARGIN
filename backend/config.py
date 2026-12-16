@@ -19,7 +19,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "hide_prohibited_legal": False,  # True면 법령위반(의약품·주류 등) 판매금지 품목 숨김
     "auto_update_enabled": True,
     "auto_update_interval_min": 60,  # 60분마다 코스트코+네이버 자동 갱신
-    "costco_fetch_count": 120,  # 1회 동기화 시 수집할 코스트코 스페셜 할인 상품 수
+    "costco_fetch_count": 260,  # 1회 동기화 시 수집할 코스트코 할인·인기 상품 수
     "exclude_oversea_naver": True,  # 네이버 해외직구 상품 제외 (국내 정품 시세 비교)
     # 선택(고급): 네이버 Open API 키 (웹 직접 파싱이 기본이므로 비워둬도 100% 동작)
     "naver_client_id": os.environ.get("NAVER_CLIENT_ID", ""),
@@ -27,7 +27,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "use_live_naver_api": False,
     # 코스트코 수집 설정
     "enable_costco_live_fetch": True,
-    "costco_offline_discount_pct": 0.0,  # 온라인가 대비 매장가 추정 할인율(%) - 기본 0% (보수적)
+    "costco_offline_discount_pct": 10.0,  # 온라인 배송비포함가 대비 오프라인 매장 추정할인율 (기본 10%)
     # C2C (당근 직거래 기본) 마진 계산 설정
     "trade_mode": "direct",  # "direct" (당근 직거래) | "parcel" (택배 거래)
     "resale_price_ratio": 0.90,  # 네이버 최저가 대비 예상 판매가 비율 (90%)

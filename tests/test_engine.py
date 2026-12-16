@@ -386,16 +386,19 @@ class TestHttpServerIntegration(unittest.TestCase):
         # 3) Product detail & offline price patch
         r_det = requests.get(f"{self.base_url}/api/products/{first_id}", timeout=5)
         self.assertEqual(r_det.status_code, 200)
-        orig_profit = r_det.json()["item"]["net_profit"]
-        orig_costco = r_det.json()["item"]["costco_price"]
+        det_item = r_det.json()["item"]
+        manual_offline = det_item["costco_price"] - 5000
 
         r_patch = requests.patch(
             f"{self.base_url}/api/products/{first_id}",
-            json={"costco_offline_price": orig_costco - 5000, "is_watched": True},
+            json={"costco_offline_price": manual_offline, "is_watched": True},
             timeout=5,
         )
         self.assertEqual(r_patch.status_code, 200)
-        self.assertEqual(r_patch.json()["item"]["net_profit"], orig_profit + 5000)
+        self.assertEqual(
+            r_patch.json()["item"]["net_profit"],
+            det_item["expected_sale_price"] - manual_offline,
+        )
         self.assertTrue(r_patch.json()["item"]["is_watched"])
 
         # 4) Quick check: perishable blocked, bulky blocked, valid allowed

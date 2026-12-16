@@ -132,6 +132,7 @@ def make_handler(ctx: AppContext):
                             "sync_status": ctx.sync.get_sync_status(),
                             "trade_mode": settings.get("trade_mode", "direct"),
                             "pricing_basis": settings.get("pricing_basis", "daangn_real"),
+                            "costco_offline_discount_pct": float(settings.get("costco_offline_discount_pct", 10.0) or 0.0),
                             "hide_prohibited_legal": bool(settings.get("hide_prohibited_legal", False)),
                             "resale_price_ratio": settings.get("resale_price_ratio", 0.90),
                             "shipping_cost": settings.get("shipping_cost", 0),

@@ -843,11 +843,11 @@ def _map_costco_url_to_category(url_path: str, name: str) -> tuple[str, str]:
 
 
 def fetch_costco_online_live(
-    max_items: int = 120,
+    max_items: int = 260,
     include_categories: bool = True,
     timeout: float = 10.0,
 ) -> dict[str, Any]:
-    """코스트코 코리아 공식 스페셜 할인 + 주요 인기 카테고리 실시간 직접 수집."""
+    """코스트코 코리아 공식 스페셜 할인(다페이지) + 주요 인기 카테고리 실시간 직접 수집."""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -859,23 +859,27 @@ def fetch_costco_online_live(
     collected: dict[str, dict[str, Any]] = {}
     url = "https://www.costco.co.kr/rest/v2/korea/products/search"
 
-    # 1순위: 현재 스페셜 할인 상품(SpecialPriceOffers) 여러 페이지 수집 (고마진 핵심 구간!)
+    # 1순위: 현재 스페셜 할인 상품(SpecialPriceOffers) 최대 5페이지(240개) 수집
     query_plans: list[tuple[str, int, int]] = []
-    pages_needed = max(1, min(4, (max_items + 47) // 48))
+    special_target = min(240, max(48, max_items))
+    pages_needed = max(1, min(5, (special_target + 47) // 48))
     for page_idx in range(pages_needed):
-        remaining = max_items - page_idx * 48
+        remaining = special_target - page_idx * 48
         if remaining <= 0:
             break
         query_plans.append((":relevance:allCategories:SpecialPriceOffers", page_idx, min(48, remaining)))
 
     if include_categories:
-        query_plans.append((":relevance:allCategories:HealthSupplement", 0, 20))
-        query_plans.append((":relevance:allCategories:BeautyHouseholdPersonal-Care", 0, 20))
+        # 뷰티, 패션, 소형가전, 건강기능식품, 주방/생활 인기 카테고리 고르게 보강
+        query_plans.append((":relevance:allCategories:BeautyHouseholdPersonal-Care", 0, 24))
+        query_plans.append((":relevance:allCategories:ClothingBagsAccessories", 0, 24))
+        query_plans.append((":relevance:allCategories:Appliances", 0, 24))
+        query_plans.append((":relevance:allCategories:HealthSupplement", 0, 24))
 
     total_special_available = 0
 
     for query_str, page_num, page_size in query_plans:
-        if len(collected) >= max_items + 40:
+        if len(collected) >= max_items + 60:
             break
         params = {
             "query": query_str,

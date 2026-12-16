@@ -320,7 +320,7 @@ class SyncService:
             started_at = utc_now_iso()
             settings = self.db.get_settings()
             naver = self._make_naver_client(settings)
-            fetch_count = max(12, min(200, int(settings.get("costco_fetch_count", 120) or 120)))
+            fetch_count = max(12, min(360, int(settings.get("costco_fetch_count", 260) or 260)))
 
             self._set_progress(
                 running=True,

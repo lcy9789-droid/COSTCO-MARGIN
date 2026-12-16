@@ -26,6 +26,9 @@
           </div>
         </div>
         <div class="header-actions">
+          <button id="priceBasisToggle" class="pill-btn direct" title="코스트코 기준가 전환 (매장 추정가 -10% ↔ 온라인 배송포함가)">
+            🏪 매장(-10%)
+          </button>
           <button id="tradeModeToggle" class="pill-btn mode-pill" title="거래 방식 전환 (직거래 ↔ 택배)">
             🥕 직거래
           </button>
@@ -313,9 +316,9 @@
               <div class="form-group">
                 <label for="setCostcoCount">1회 코스트코 수집 수</label>
                 <select id="setCostcoCount" class="select-input full">
-                  <option value="60">60개 (빠름)</option>
-                  <option value="120" selected>120개 (추천)</option>
-                  <option value="180">180개 (넓게 탐색)</option>
+                  <option value="120">120개 (빠름)</option>
+                  <option value="260" selected>260개 (추천 · 다양함)</option>
+                  <option value="360">360개 (최대 탐색)</option>
                 </select>
               </div>
             </div>
@@ -404,7 +407,7 @@
             <div class="form-row-2">
               <div class="form-group">
                 <label for="setOfflineDiscount">온라인→매장 추정할인 (%)</label>
-                <input type="number" id="setOfflineDiscount" min="0" max="25" step="1" value="0" />
+                <input type="number" id="setOfflineDiscount" min="0" max="25" step="1" value="10" />
               </div>
               <div class="form-group">
                 <label for="setMaxWeightDirect">직거래 최대 무게 (kg)</label>

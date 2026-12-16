@@ -95,8 +95,11 @@ def parse_naver_search_html(
         sale_price = int(found_obj.get("salePrice") or 0)
         delivery_price = int(extra.get("deliveryPrice") or 0)
 
-        # 실판매 최저가 선택 (할인가 우선 -> 정가 -> 배송비포함가)
-        lprice = disc_price if disc_price > 0 else (sale_price if sale_price > 0 else delivery_price)
+        # 소비자가 실제 결제하는 배송비 포함 최저가 우선 사용 (미끼 배송비 왜곡 방지)
+        if delivery_price > 0 and (disc_price == 0 or delivery_price >= disc_price):
+            lprice = delivery_price
+        else:
+            lprice = disc_price if disc_price > 0 else sale_price
         if lprice <= 0:
             continue
 

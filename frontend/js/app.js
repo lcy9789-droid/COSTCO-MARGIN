@@ -57,7 +57,7 @@
 
   // ---------- Hybrid API (Live Backend OR GitHub Pages Static Mode) ----------
   const STATIC_LS = {
-    settings: "cmh_settings_v1",
+    settings: "cmh_settings_v2",
     overrides: "cmh_overrides_v1",
     customProducts: "cmh_custom_products_v1",
     ledger: "cmh_ledger_v1",
@@ -95,14 +95,14 @@
       hide_prohibited_legal: false,
       auto_update_enabled: true,
       auto_update_interval_min: 60,
-      costco_fetch_count: 120,
+      costco_fetch_count: 260,
       exclude_oversea_naver: true,
       trade_mode: "direct",
       size_filter_mode: "direct",
       resale_price_ratio: 0.9,
       shipping_cost: 0,
       platform_fee_rate: 0.0,
-      costco_offline_discount_pct: 0.0,
+      costco_offline_discount_pct: 10.0,
       max_weight_kg_direct: 8.0,
       max_weight_kg_parcel: 5.0,
       custom_exclude_keywords: "",
@@ -381,6 +381,7 @@
         static_mode: true,
         trade_mode: s.trade_mode,
         pricing_basis: s.pricing_basis || "daangn_real",
+        costco_offline_discount_pct: Number(s.costco_offline_discount_pct ?? 10),
         resale_price_ratio: s.resale_price_ratio,
         shipping_cost: s.shipping_cost,
         platform_fee_rate: s.platform_fee_rate,
@@ -853,6 +854,18 @@
     const stats = data.stats;
 
     // Header badges
+    const offPct = Number(data.costco_offline_discount_pct ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
+    const priceBtn = $("#priceBasisToggle");
+    if (priceBtn) {
+      if (offPct > 0) {
+        priceBtn.textContent = `🏪 매장(-${Math.round(offPct)}%)`;
+        priceBtn.className = "pill-btn direct";
+      } else {
+        priceBtn.textContent = "💻 온라인가";
+        priceBtn.className = "pill-btn parcel";
+      }
+    }
+
     const modeBtn = $("#tradeModeToggle");
     if (data.trade_mode === "parcel") {
       modeBtn.textContent = "📦 택배";
@@ -1022,14 +1035,26 @@
   }
 
   function buildDealCardHtml(p) {
-    const effectiveCostco = p.costco_offline_price || p.costco_price;
-    const isOffline = Boolean(p.costco_offline_price);
+    const offDiscPct = Number((state.summary && state.summary.costco_offline_discount_pct) ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
+    const isOfflineManual = Boolean(p.costco_offline_price);
+    const isOfflineEst = !isOfflineManual && offDiscPct > 0;
+    const effectiveCostco = isOfflineManual
+      ? p.costco_offline_price
+      : isOfflineEst
+      ? roundMarketPrice(p.costco_price * (1 - offDiscPct / 100))
+      : p.costco_price;
+    const costcoLabel = isOfflineManual ? "코스트코 매장" : isOfflineEst ? `매장추정(-${Math.round(offDiscPct)}%)` : "코스트코 온라인";
+    const costcoSub = isOfflineEst
+      ? `온라인 ${won(p.costco_price)}`
+      : p.costco_regular_price > p.costco_price
+      ? `정가 ${won(p.costco_regular_price)}`
+      : "현재 판매가";
     const profitCls = p.net_profit > 0 ? "profit-pos" : "profit-neg";
     const saleBadge =
       p.is_on_sale && p.costco_discount > 0
         ? `<span class="badge badge-sale">-${won(p.costco_discount)} 할인</span>`
         : "";
-    const offlineBadge = isOffline ? `<span class="badge badge-B">매장가 적용</span>` : "";
+    const offlineBadge = isOfflineManual ? `<span class="badge badge-B">매장가 입력</span>` : "";
     const legalBadge = buildLegalBadgeHtml(p);
     const cardExtraCls = p.legal_warning_level === "PROHIBITED" ? "legal-prohibited" : "";
     const weightTxt = p.weight_kg ? `${Number(p.weight_kg).toFixed(1)}kg` : "상온";
@@ -1084,12 +1109,12 @@
 
         <div class="price-strip">
           <div class="price-col">
-            <span class="price-label">${isOffline ? "코스트코 매장" : "코스트코"}</span>
+            <span class="price-label">${esc(costcoLabel)}</span>
             <span class="price-val">${won(effectiveCostco)}</span>
-            <span class="price-sub">${p.costco_regular_price > p.costco_price ? `정가 ${won(p.costco_regular_price)}` : "현재 판매가"}</span>
+            <span class="price-sub">${esc(costcoSub)}</span>
           </div>
           <div class="price-col">
-            <span class="price-label">네이버 최저가</span>
+            <span class="price-label">네이버 실구매가</span>
             <span class="price-val naver">${p.naver_lowest_price > 0 ? won(p.naver_lowest_price) : "미조회"}</span>
             <span class="price-sub">추천가 ${won(p.expected_sale_price)}</span>
           </div>
@@ -1121,7 +1146,17 @@
     const defaultRatio = Math.round((summary.resale_price_ratio || 0.9) * 100);
     const shipping = Number(summary.shipping_cost || 0);
     const feeRate = Number(summary.platform_fee_rate || 0);
-    const effectiveCostco = p.costco_offline_price || p.costco_price;
+    const offDiscPct = Number(summary.costco_offline_discount_pct ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
+    const effectiveCostco = p.costco_offline_price
+      ? p.costco_offline_price
+      : offDiscPct > 0
+      ? roundMarketPrice(p.costco_price * (1 - offDiscPct / 100))
+      : p.costco_price;
+    const costcoModalLabel = p.costco_offline_price
+      ? "(직접입력 매장가)"
+      : offDiscPct > 0
+      ? `(매장추정 -${Math.round(offDiscPct)}% · 온라인 ${won(p.costco_price)})`
+      : "(온라인가)";
     const naverLow = p.naver_lowest_price || 0;
     const daangnMed = Number(p.daangn_median_price || 0);
     const daangnMin = Number(p.daangn_min_price || 0);
@@ -1216,7 +1251,7 @@
         <div class="compare-bar-wrap">
           <div class="compare-row">
             <div class="compare-head">
-              <span>코스트코 매입가 ${p.costco_offline_price ? "(매장가)" : "(온라인)"}</span>
+              <span>코스트코 매입가 ${esc(costcoModalLabel)}</span>
               <span>${won(effectiveCostco)}</span>
             </div>
             <div class="bar-track"><div class="bar-fill costco" style="width:${Math.min(100, Math.round((effectiveCostco / maxPrice) * 100))}%"></div></div>
@@ -2000,6 +2035,24 @@
   function initEventListeners() {
     $$(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    // 상단 코스트코 매장가(-10%) ↔ 온라인가 원터치 토글
+    $("#priceBasisToggle").addEventListener("click", async () => {
+      const curPct = Number((state.summary && state.summary.costco_offline_discount_pct) ?? 10);
+      const nextPct = curPct > 0 ? 0 : 10;
+      await api("/api/settings", {
+        method: "PUT",
+        body: { costco_offline_discount_pct: nextPct },
+      });
+      showToast(
+        nextPct > 0
+          ? "🏪 오프라인 매장 추정가(-10%) 기준으로 재계산했습니다"
+          : "💻 코스트코 온라인몰가(배송비포함) 기준으로 재계산했습니다"
+      );
+      await loadSummary();
+      if (state.activeTab === "deals") loadDeals();
+      if (state.activeTab === "settings") loadSettingsForm();
     });
 
     // 상단 거래모드 원터치 토글

@@ -28,8 +28,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Fetch live Costco & Naver prices and rebuild docs/
-        run: python scripts/export_static_site.py --live --max-items 120
+      - name: Fetch live Costco, Naver & Daangn prices and rebuild docs/
+        run: python scripts/export_static_site.py --live --max-items 260 --workers 6
 
       - name: Commit & push updated snapshot to main
         run: |
