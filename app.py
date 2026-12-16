@@ -134,6 +134,7 @@ def make_handler(ctx: AppContext):
                             "pricing_basis": settings.get("pricing_basis", "daangn_real"),
                             "costco_offline_discount_pct": float(settings.get("costco_offline_discount_pct", 10.0) or 0.0),
                             "hide_prohibited_legal": bool(settings.get("hide_prohibited_legal", False)),
+                            "exclude_health_supplements": bool(settings.get("exclude_health_supplements", False)),
                             "resale_price_ratio": settings.get("resale_price_ratio", 0.90),
                             "shipping_cost": settings.get("shipping_cost", 0),
                             "platform_fee_rate": settings.get("platform_fee_rate", 0.0),
@@ -153,6 +154,7 @@ def make_handler(ctx: AppContext):
                     min_profit_raw = qs.get("min_profit", [""])[0]
                     min_profit = int(min_profit_raw) if min_profit_raw.lstrip("-").isdigit() else None
                     hide_prohibited = qs.get("hide_prohibited", ["0"])[0] in ("1", "true", "True")
+                    exclude_hff = qs.get("exclude_hff", ["0"])[0] in ("1", "true", "True")
                     sort = qs.get("sort", ["profit_desc"])[0]
                     limit = int(qs.get("limit", ["100"])[0])
 
@@ -165,6 +167,7 @@ def make_handler(ctx: AppContext):
                         grade=grade,
                         min_profit=min_profit,
                         hide_prohibited=hide_prohibited,
+                        exclude_hff=exclude_hff,
                         sort=sort,
                         limit=limit,
                     )

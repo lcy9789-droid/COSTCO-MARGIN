@@ -12,6 +12,7 @@
     minProfit: "1",
     onlyOnSale: false,
     hideProhibited: false,
+    excludeHff: false,
     currentModalProduct: null,
     deferredInstallPrompt: null,
   };
@@ -93,6 +94,7 @@
       enable_daangn_fetch: true,
       pricing_basis: "daangn_real",
       hide_prohibited_legal: false,
+      exclude_health_supplements: false,
       auto_update_enabled: true,
       auto_update_interval_min: 60,
       costco_fetch_count: 260,
@@ -382,6 +384,7 @@
         trade_mode: s.trade_mode,
         pricing_basis: s.pricing_basis || "daangn_real",
         costco_offline_discount_pct: Number(s.costco_offline_discount_pct ?? 10),
+        exclude_health_supplements: Boolean(s.exclude_health_supplements),
         resale_price_ratio: s.resale_price_ratio,
         shipping_cost: s.shipping_cost,
         platform_fee_rate: s.platform_fee_rate,
@@ -420,6 +423,7 @@
       const onlySale = qs.get("only_on_sale") === "1";
       const onlyWatch = qs.get("only_watched") === "1";
       const hideProhibited = qs.get("hide_prohibited") === "1";
+      const excludeHff = qs.get("exclude_hff") === "1";
       const minP = qs.get("min_profit");
       const sort = qs.get("sort") || "profit_desc";
       const limit = Number(qs.get("limit") || 120);
@@ -427,6 +431,11 @@
       let list = staticRuntime.products.slice();
       if (fStatus === "allowed" || fStatus === "excluded") list = list.filter((p) => p.filter_status === fStatus);
       if (hideProhibited) list = list.filter((p) => p.legal_warning_level !== "PROHIBITED");
+      if (excludeHff) {
+        list = list.filter(
+          (p) => p.category !== "건강기능식품" && !String(p.legal_warning_law || "").includes("건강기능식품")
+        );
+      }
       if (cat && cat !== "전체") list = list.filter((p) => p.category === cat);
       if (q) list = list.filter((p) => `${p.name} ${p.brand} ${p.category} ${p.naver_matched_title}`.toLowerCase().includes(q));
       if (onlySale) list = list.filter((p) => p.is_on_sale);
@@ -919,8 +928,22 @@
     $("#statExcludedBreakdown").textContent = `신선 ${stats.excluded_perishable} · 부피 ${stats.excluded_bulky}`;
     $("#watchedTabCount").textContent = String(stats.watched_count || 0);
 
-    // Category Chips (플러스 마진 기준 카운트)
-    renderCategoryChips(stats.categories || [], profitableCnt);
+    // 건기식 제외 설정 동기화
+    state.excludeHff = Boolean(data.exclude_health_supplements);
+    if ($("#chkExcludeHff")) {
+      $("#chkExcludeHff").checked = state.excludeHff;
+    }
+
+    // Category Chips (플러스 마진 기준 카운트, 건기식 제외 시 해당 칩 숨김)
+    let catList = stats.categories || [];
+    let totalChipCount = profitableCnt;
+    if (state.excludeHff) {
+      const hffCat = catList.find((c) => c.name === "건강기능식품");
+      if (hffCat) totalChipCount = Math.max(0, totalChipCount - hffCat.count);
+      catList = catList.filter((c) => c.name !== "건강기능식품");
+      if (state.selectedCategory === "건강기능식품") state.selectedCategory = "전체";
+    }
+    renderCategoryChips(catList, totalChipCount);
   }
 
   function renderCategoryChips(categories, totalAllowed) {
@@ -962,6 +985,9 @@
     }
     if (state.hideProhibited) {
       params.set("hide_prohibited", "1");
+    }
+    if (state.excludeHff) {
+      params.set("exclude_hff", "1");
     }
 
     const res = await api(`/api/products?${params.toString()}`);
@@ -1929,6 +1955,9 @@
     $("#setOfflineDiscount").value = String(s.costco_offline_discount_pct ?? 0);
     $("#setMaxWeightDirect").value = String(s.max_weight_kg_direct ?? 8);
     $("#setCustomExclude").value = s.custom_exclude_keywords || "";
+    if ($("#setExcludeHff")) {
+      $("#setExcludeHff").checked = Boolean(s.exclude_health_supplements);
+    }
     $("#setKarrotLocation").value = s.karrot_location || "";
   }
 
@@ -2054,6 +2083,7 @@
           costco_offline_discount_pct: Number($("#setOfflineDiscount").value || 0),
           max_weight_kg_direct: Number($("#setMaxWeightDirect").value || 8),
           custom_exclude_keywords: $("#setCustomExclude").value.trim(),
+          exclude_health_supplements: $("#setExcludeHff") ? $("#setExcludeHff").checked : false,
           karrot_location: $("#setKarrotLocation").value.trim(),
         },
       });
@@ -2147,6 +2177,17 @@
     $("#chkHideProhibited").addEventListener("change", (e) => {
       state.hideProhibited = e.target.checked;
       loadDeals();
+    });
+    $("#chkExcludeHff").addEventListener("change", async (e) => {
+      const checked = e.target.checked;
+      state.excludeHff = checked;
+      await api("/api/settings", {
+        method: "PUT",
+        body: { exclude_health_supplements: checked },
+      });
+      showToast(checked ? "💊 건강기능식품 제외가 적용되었습니다" : "건강기능식품이 다시 표시됩니다");
+      await loadSummary();
+      await loadDeals();
     });
 
     $("#btnQuickSync").addEventListener("click", async () => {

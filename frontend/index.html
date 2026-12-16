@@ -113,6 +113,10 @@
               <input type="checkbox" id="chkHideProhibited" />
               <span>금지숨김</span>
             </label>
+            <label class="toggle-chip" title="건강기능식품(비타민·오메가3·유산균 등) 목록에서 제외">
+              <input type="checkbox" id="chkExcludeHff" />
+              <span>건기식제외</span>
+            </label>
           </div>
           <!-- 카테고리 칩 -->
           <div id="categoryChips" class="chip-scroll"></div>
@@ -419,6 +423,11 @@
               <label for="setCustomExclude">추가 제외 키워드 (쉼표 구분)</label>
               <input type="text" id="setCustomExclude" placeholder="예: 유리병, 와인, 캠핑의자" />
             </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setExcludeHff" />
+              <span>💊 건강기능식품(비타민·오메가3·유산균 등) 항상 제외</span>
+            </label>
 
             <div class="form-group">
               <label for="setKarrotLocation">당근 판매글 직거래 안내 문구</label>

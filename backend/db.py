@@ -465,6 +465,7 @@ class Database:
         grade: str = "",
         min_profit: int | None = None,
         hide_prohibited: bool = False,
+        exclude_hff: bool = False,
         sort: str = "profit_desc",
         limit: int = 100,
     ) -> list[dict[str, Any]]:
@@ -477,6 +478,9 @@ class Database:
 
         if hide_prohibited:
             clauses.append("COALESCE(legal_warning_level, 'NONE') != 'PROHIBITED'")
+
+        if exclude_hff:
+            clauses.append("category != '건강기능식품' AND COALESCE(legal_warning_law, '') NOT LIKE '%건강기능식품%'")
 
         if category and category != "전체":
             clauses.append("category = ?")

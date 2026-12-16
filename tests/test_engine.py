@@ -407,13 +407,21 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertEqual(r_st.status_code, 200)
         self.assertTrue(r_st.json()["status"]["auto_update_enabled"])
 
-        # 2) Allowed products list sorted by profit & positive-only filter
+        # 2) Allowed products list sorted by profit & positive-only & exclude_hff filter
         r_list = requests.get(f"{self.base_url}/api/products?filter_status=allowed&min_profit=1&sort=profit_desc", timeout=5)
         items = r_list.json()["items"]
         self.assertGreaterEqual(len(items), 15)
         self.assertTrue(all(it["net_profit"] > 0 for it in items))
         self.assertGreaterEqual(items[0]["net_profit"], items[-1]["net_profit"])
         first_id = items[0]["id"]
+
+        r_no_hff = requests.get(
+            f"{self.base_url}/api/products?filter_status=allowed&exclude_hff=1", timeout=5
+        )
+        no_hff_items = r_no_hff.json()["items"]
+        self.assertTrue(all(it["category"] != "건강기능식품" for it in no_hff_items))
+        self.assertTrue(all("건강기능식품" not in (it.get("legal_warning_law") or "") for it in no_hff_items))
+        self.assertLess(len(no_hff_items), len(items) + 5)
 
         # 3) Product detail & offline price patch
         r_det = requests.get(f"{self.base_url}/api/products/{first_id}", timeout=5)

@@ -17,6 +17,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "enable_daangn_fetch": True,  # 당근마켓 실제 매물 시세 파싱 활성화
     "pricing_basis": "daangn_real",  # "daangn_real" (당근 실매물 시세 우선) | "naver_ratio" (네이버 비율 추정)
     "hide_prohibited_legal": False,  # True면 법령위반(의약품·주류 등) 판매금지 품목 숨김
+    "exclude_health_supplements": False,  # True면 건강기능식품(영양제·비타민 등) 탐색 목록에서 제외
     "auto_update_enabled": True,
     "auto_update_interval_min": 60,  # 60분마다 코스트코+네이버 자동 갱신
     "costco_fetch_count": 260,  # 1회 동기화 시 수집할 코스트코 할인·인기 상품 수
