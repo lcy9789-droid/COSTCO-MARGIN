@@ -140,6 +140,27 @@ class Database:
                 """
             )
             now = utc_now_iso()
+            # 기존 DB 무중단 마이그레이션: 당근 실매물 시세 + 법령 경고 컬럼 자동 추가
+            existing_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(products)").fetchall()
+            }
+            migrations = [
+                ("daangn_listing_count", "INTEGER DEFAULT 0"),
+                ("daangn_min_price", "INTEGER DEFAULT 0"),
+                ("daangn_median_price", "INTEGER DEFAULT 0"),
+                ("daangn_avg_price", "INTEGER DEFAULT 0"),
+                ("daangn_top_listings_json", "TEXT DEFAULT '[]'"),
+                ("daangn_search_url", "TEXT DEFAULT ''"),
+                ("sale_price_source", "TEXT DEFAULT 'naver_ratio'"),
+                ("legal_warning_level", "TEXT DEFAULT 'NONE'"),
+                ("legal_warning_badge", "TEXT DEFAULT ''"),
+                ("legal_warning_law", "TEXT DEFAULT ''"),
+                ("legal_warning_message", "TEXT DEFAULT ''"),
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE products ADD COLUMN {col_name} {col_def}")
+
             for key, val in DEFAULT_SETTINGS.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
@@ -181,6 +202,10 @@ class Database:
             d["naver_top_matches"] = json.loads(d.pop("naver_top_matches_json", "[]") or "[]")
         except json.JSONDecodeError:
             d["naver_top_matches"] = []
+        try:
+            d["daangn_top_listings"] = json.loads(d.pop("daangn_top_listings_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            d["daangn_top_listings"] = []
         d["is_on_sale"] = bool(d.get("is_on_sale"))
         d["is_watched"] = bool(d.get("is_watched"))
         return d
@@ -188,6 +213,7 @@ class Database:
     def upsert_product(self, data: dict[str, Any]) -> int:
         now = utc_now_iso()
         top_matches_json = json.dumps(data.get("naver_top_matches", []), ensure_ascii=False)
+        daangn_listings_json = json.dumps(data.get("daangn_top_listings", []), ensure_ascii=False)
         costco_code = data.get("costco_code")
         with self._lock, self._connect() as conn:
             existing = None
@@ -199,7 +225,6 @@ class Database:
 
             if existing:
                 pid = existing["id"]
-                # 사용자가 입력한 오프라인 가격, 찜, 메모, 수동 필터 오버라이드 보존
                 offline_price = (
                     data["costco_offline_price"]
                     if "costco_offline_price" in data and data["costco_offline_price"] is not None
@@ -220,6 +245,10 @@ class Database:
                         naver_lowest_price=?, naver_median_price=?, naver_match_confidence=?,
                         naver_matched_title=?, naver_matched_mall=?, naver_matched_url=?,
                         naver_matched_image=?, naver_top_matches_json=?, naver_source=?,
+                        daangn_listing_count=?, daangn_min_price=?, daangn_median_price=?,
+                        daangn_avg_price=?, daangn_top_listings_json=?, daangn_search_url=?,
+                        sale_price_source=?,
+                        legal_warning_level=?, legal_warning_badge=?, legal_warning_law=?, legal_warning_message=?,
                         expected_sale_price=?, net_profit=?, net_margin_rate=?, gross_spread=?,
                         grade=?, deal_score=?, last_synced_at=?, updated_at=?
                     WHERE id=?
@@ -253,6 +282,17 @@ class Database:
                         data.get("naver_matched_image", ""),
                         top_matches_json,
                         data.get("naver_source", "none"),
+                        int(data.get("daangn_listing_count", 0) or 0),
+                        int(data.get("daangn_min_price", 0) or 0),
+                        int(data.get("daangn_median_price", 0) or 0),
+                        int(data.get("daangn_avg_price", 0) or 0),
+                        daangn_listings_json,
+                        data.get("daangn_search_url", ""),
+                        data.get("sale_price_source", "naver_ratio"),
+                        data.get("legal_warning_level", "NONE"),
+                        data.get("legal_warning_badge", ""),
+                        data.get("legal_warning_law", ""),
+                        data.get("legal_warning_message", ""),
                         int(data.get("expected_sale_price", 0) or 0),
                         int(data.get("net_profit", 0) or 0),
                         float(data.get("net_margin_rate", 0.0) or 0.0),
@@ -275,6 +315,10 @@ class Database:
                         naver_lowest_price, naver_median_price, naver_match_confidence,
                         naver_matched_title, naver_matched_mall, naver_matched_url,
                         naver_matched_image, naver_top_matches_json, naver_source,
+                        daangn_listing_count, daangn_min_price, daangn_median_price,
+                        daangn_avg_price, daangn_top_listings_json, daangn_search_url,
+                        sale_price_source,
+                        legal_warning_level, legal_warning_badge, legal_warning_law, legal_warning_message,
                         expected_sale_price, net_profit, net_margin_rate, gross_spread,
                         grade, deal_score, is_watched, user_note, last_synced_at, created_at, updated_at
                     ) VALUES (
@@ -285,6 +329,10 @@ class Database:
                         ?, ?, ?,
                         ?, ?, ?,
                         ?, ?, ?,
+                        ?, ?, ?,
+                        ?, ?, ?,
+                        ?,
+                        ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?, ?
                     )
@@ -320,6 +368,17 @@ class Database:
                         data.get("naver_matched_image", ""),
                         top_matches_json,
                         data.get("naver_source", "none"),
+                        int(data.get("daangn_listing_count", 0) or 0),
+                        int(data.get("daangn_min_price", 0) or 0),
+                        int(data.get("daangn_median_price", 0) or 0),
+                        int(data.get("daangn_avg_price", 0) or 0),
+                        daangn_listings_json,
+                        data.get("daangn_search_url", ""),
+                        data.get("sale_price_source", "naver_ratio"),
+                        data.get("legal_warning_level", "NONE"),
+                        data.get("legal_warning_badge", ""),
+                        data.get("legal_warning_law", ""),
+                        data.get("legal_warning_message", ""),
                         int(data.get("expected_sale_price", 0) or 0),
                         int(data.get("net_profit", 0) or 0),
                         float(data.get("net_margin_rate", 0.0) or 0.0),
@@ -381,6 +440,7 @@ class Database:
         only_watched: bool = False,
         grade: str = "",
         min_profit: int | None = None,
+        hide_prohibited: bool = False,
         sort: str = "profit_desc",
         limit: int = 100,
     ) -> list[dict[str, Any]]:
@@ -390,6 +450,9 @@ class Database:
         if filter_status in ("allowed", "excluded"):
             clauses.append("filter_status = ?")
             params.append(filter_status)
+
+        if hide_prohibited:
+            clauses.append("COALESCE(legal_warning_level, 'NONE') != 'PROHIBITED'")
 
         if category and category != "전체":
             clauses.append("category = ?")
@@ -458,6 +521,17 @@ class Database:
             "naver_matched_image",
             "naver_top_matches_json",
             "naver_source",
+            "daangn_listing_count",
+            "daangn_min_price",
+            "daangn_median_price",
+            "daangn_avg_price",
+            "daangn_top_listings_json",
+            "daangn_search_url",
+            "sale_price_source",
+            "legal_warning_level",
+            "legal_warning_badge",
+            "legal_warning_law",
+            "legal_warning_message",
             "last_synced_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed_cols}

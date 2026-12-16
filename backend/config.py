@@ -14,6 +14,9 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 DEFAULT_SETTINGS: dict[str, Any] = {
     # 데이터 수집 & 자동 업데이트 (API 키 없이 직접 웹 검색·파싱 기본!)
     "naver_fetch_mode": "web_direct",  # "web_direct" (직접 웹 파싱, 키 불필요) | "open_api" (선택)
+    "enable_daangn_fetch": True,  # 당근마켓 실제 매물 시세 파싱 활성화
+    "pricing_basis": "daangn_real",  # "daangn_real" (당근 실매물 시세 우선) | "naver_ratio" (네이버 비율 추정)
+    "hide_prohibited_legal": False,  # True면 법령위반(의약품·주류 등) 판매금지 품목 숨김
     "auto_update_enabled": True,
     "auto_update_interval_min": 60,  # 60분마다 코스트코+네이버 자동 갱신
     "costco_fetch_count": 120,  # 1회 동기화 시 수집할 코스트코 스페셜 할인 상품 수

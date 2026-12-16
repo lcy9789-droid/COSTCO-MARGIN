@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .compliance import evaluate_legal_compliance
 from .costco_sources import (
     SAMPLE_COSTCO_CATALOG,
     fetch_costco_online_live,
@@ -17,6 +18,7 @@ from .costco_sources import (
     infer_category,
     parse_bulk_costco_text,
 )
+from .daangn_client import get_daangn_client
 from .db import Database, utc_now_iso
 from .filters import evaluate_product_eligibility
 from .margin import calculate_margin
@@ -202,6 +204,14 @@ class SyncService:
             settings=settings,
         )
 
+        compliance = evaluate_legal_compliance(
+            name=raw["name"],
+            category=raw.get("category", ""),
+            subcategory=raw.get("subcategory", ""),
+            costco_url=raw.get("costco_url", ""),
+            description=raw.get("description", ""),
+        )
+
         record: dict[str, Any] = {
             **raw,
             "weight_kg": decision.specs.weight_kg,
@@ -209,6 +219,7 @@ class SyncService:
             "filter_status": decision.status,
             "filter_category": decision.category_code,
             "exclude_reason": decision.reason,
+            **compliance.to_dict(),
         }
 
         if decision.allowed and match_naver:
@@ -231,13 +242,38 @@ class SyncService:
             if not record.get("image_url") and matched.get("matched_image"):
                 record["image_url"] = matched["matched_image"]
 
+            # 당근마켓 실매물 시세 파싱 (네이버 최저가가 코스트코가보다 높아 마진 여지가 있는 후보만 조회해 속도 5배 최적화)
+            costco_p = int(raw["costco_price"])
+            naver_p = int(matched["naver_lowest_price"] or 0)
+            should_fetch_daangn = (
+                allow_live_naver
+                and bool(settings.get("enable_daangn_fetch", True))
+                and (naver_p > costco_p)
+            )
+            daangn_res = get_daangn_client().match_product(
+                costco_name=raw["name"],
+                costco_brand=raw.get("brand", ""),
+                costco_price=costco_p,
+                allow_live=should_fetch_daangn,
+            )
+            record["daangn_listing_count"] = daangn_res["daangn_listing_count"]
+            record["daangn_min_price"] = daangn_res["daangn_min_price"]
+            record["daangn_median_price"] = daangn_res["daangn_median_price"]
+            record["daangn_avg_price"] = daangn_res["daangn_avg_price"]
+            record["daangn_top_listings"] = daangn_res["daangn_top_listings"]
+            record["daangn_search_url"] = daangn_res["daangn_search_url"]
+
             margin = calculate_margin(
-                costco_online_price=int(raw["costco_price"]),
-                naver_lowest_price=int(matched["naver_lowest_price"]),
+                costco_online_price=costco_p,
+                naver_lowest_price=naver_p,
                 costco_offline_price=raw.get("costco_offline_price"),
                 match_confidence=float(matched["match_confidence"]),
+                daangn_median_price=int(daangn_res["daangn_median_price"] or 0),
+                daangn_min_price=int(daangn_res["daangn_min_price"] or 0),
+                daangn_listing_count=int(daangn_res["daangn_listing_count"] or 0),
                 settings=settings,
             )
+            record["sale_price_source"] = margin["sale_price_source"]
             record["expected_sale_price"] = margin["expected_sale_price"]
             record["net_profit"] = margin["net_profit"]
             record["net_margin_rate"] = margin["net_margin_rate"]
@@ -249,6 +285,13 @@ class SyncService:
             record.setdefault("naver_median_price", 0)
             record.setdefault("naver_match_confidence", 0.0)
             record.setdefault("naver_top_matches", [])
+            record.setdefault("daangn_listing_count", 0)
+            record.setdefault("daangn_min_price", 0)
+            record.setdefault("daangn_median_price", 0)
+            record.setdefault("daangn_avg_price", 0)
+            record.setdefault("daangn_top_listings", [])
+            record.setdefault("daangn_search_url", "")
+            record["sale_price_source"] = "none"
             record["expected_sale_price"] = 0
             record["net_profit"] = 0
             record["net_margin_rate"] = 0.0
@@ -543,11 +586,21 @@ class SyncService:
             else:
                 excluded_cnt += 1
 
+            compliance = evaluate_legal_compliance(
+                name=prod["name"],
+                category=prod.get("category", ""),
+                subcategory=prod.get("subcategory", ""),
+                costco_url=prod.get("costco_url", ""),
+                description=prod.get("description", ""),
+            )
             margin = calculate_margin(
                 costco_online_price=int(prod["costco_price"]),
                 naver_lowest_price=int(prod.get("naver_lowest_price") or 0),
                 costco_offline_price=prod.get("costco_offline_price"),
                 match_confidence=float(prod.get("naver_match_confidence") or 0.0),
+                daangn_median_price=int(prod.get("daangn_median_price") or 0),
+                daangn_min_price=int(prod.get("daangn_min_price") or 0),
+                daangn_listing_count=int(prod.get("daangn_listing_count") or 0),
                 settings=settings,
             )
             self.db.update_product_fields(
@@ -556,6 +609,8 @@ class SyncService:
                     "filter_status": final_status,
                     "filter_category": decision.category_code,
                     "exclude_reason": decision.reason,
+                    "sale_price_source": margin["sale_price_source"],
+                    **compliance.to_dict(),
                     "expected_sale_price": margin["expected_sale_price"],
                     "net_profit": margin["net_profit"],
                     "net_margin_rate": margin["net_margin_rate"],
@@ -591,6 +646,10 @@ class SyncService:
             category=inferred_cat,
             settings=settings,
         )
+        compliance = evaluate_legal_compliance(
+            name=name,
+            category=inferred_cat,
+        )
 
         sample_hint = None
         name_lower = name.lower()
@@ -606,6 +665,12 @@ class SyncService:
             costco_price=int(costco_price),
             sample_candidates=sample_hint,
             allow_live=allow_live,
+        )
+        daangn_res = get_daangn_client().match_product(
+            costco_name=name,
+            costco_brand=inferred_brand,
+            costco_price=int(costco_price),
+            allow_live=allow_live and bool(settings.get("enable_daangn_fetch", True)) and decision.allowed,
         )
 
         effective_naver_price = (
@@ -624,6 +689,9 @@ class SyncService:
             naver_lowest_price=effective_naver_price,
             costco_offline_price=int(costco_price),
             match_confidence=effective_conf,
+            daangn_median_price=int(daangn_res["daangn_median_price"] or 0),
+            daangn_min_price=int(daangn_res["daangn_min_price"] or 0),
+            daangn_listing_count=int(daangn_res["daangn_listing_count"] or 0),
             settings=settings,
         )
 
@@ -649,6 +717,7 @@ class SyncService:
                 "filter_status": decision.status,
                 "filter_category": decision.category_code,
                 "exclude_reason": decision.reason,
+                **compliance.to_dict(),
                 "naver_lowest_price": effective_naver_price,
                 "naver_median_price": matched["naver_median_price"] or effective_naver_price,
                 "naver_match_confidence": effective_conf,
@@ -658,6 +727,13 @@ class SyncService:
                 "naver_matched_image": matched["matched_image"],
                 "naver_top_matches": matched["top_matches"],
                 "naver_source": "manual_override" if naver_price_override else matched["naver_source"],
+                "daangn_listing_count": daangn_res["daangn_listing_count"],
+                "daangn_min_price": daangn_res["daangn_min_price"],
+                "daangn_median_price": daangn_res["daangn_median_price"],
+                "daangn_avg_price": daangn_res["daangn_avg_price"],
+                "daangn_top_listings": daangn_res["daangn_top_listings"],
+                "daangn_search_url": daangn_res["daangn_search_url"],
+                "sale_price_source": margin["sale_price_source"],
                 "expected_sale_price": margin["expected_sale_price"],
                 "net_profit": margin["net_profit"],
                 "net_margin_rate": margin["net_margin_rate"],
@@ -673,10 +749,12 @@ class SyncService:
             "brand": inferred_brand,
             "category": inferred_cat,
             "filter": decision.to_dict(),
+            "legal": compliance.to_dict(),
             "naver": {
                 **matched,
                 "effective_naver_price": effective_naver_price,
             },
+            "daangn": daangn_res,
             "margin": margin,
             "saved_product_id": saved_id,
         }

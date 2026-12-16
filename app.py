@@ -131,6 +131,8 @@ def make_handler(ctx: AppContext):
                             "naver_configured": True,
                             "sync_status": ctx.sync.get_sync_status(),
                             "trade_mode": settings.get("trade_mode", "direct"),
+                            "pricing_basis": settings.get("pricing_basis", "daangn_real"),
+                            "hide_prohibited_legal": bool(settings.get("hide_prohibited_legal", False)),
                             "resale_price_ratio": settings.get("resale_price_ratio", 0.90),
                             "shipping_cost": settings.get("shipping_cost", 0),
                             "platform_fee_rate": settings.get("platform_fee_rate", 0.0),
@@ -149,6 +151,7 @@ def make_handler(ctx: AppContext):
                     grade = qs.get("grade", [""])[0]
                     min_profit_raw = qs.get("min_profit", [""])[0]
                     min_profit = int(min_profit_raw) if min_profit_raw.lstrip("-").isdigit() else None
+                    hide_prohibited = qs.get("hide_prohibited", ["0"])[0] in ("1", "true", "True")
                     sort = qs.get("sort", ["profit_desc"])[0]
                     limit = int(qs.get("limit", ["100"])[0])
 
@@ -160,6 +163,7 @@ def make_handler(ctx: AppContext):
                         only_watched=only_watched,
                         grade=grade,
                         min_profit=min_profit,
+                        hide_prohibited=hide_prohibited,
                         sort=sort,
                         limit=limit,
                     )
@@ -250,10 +254,14 @@ def make_handler(ctx: AppContext):
                                 naver_lowest_price=int(naver_p or 0),
                                 costco_offline_price=offline_p,
                                 match_confidence=float(prod.get("naver_match_confidence") or 80.0),
+                                daangn_median_price=int(prod.get("daangn_median_price") or 0),
+                                daangn_min_price=int(prod.get("daangn_min_price") or 0),
+                                daangn_listing_count=int(prod.get("daangn_listing_count") or 0),
                                 settings=settings,
                             )
                             updates.update(
                                 {
+                                    "sale_price_source": margin["sale_price_source"],
                                     "expected_sale_price": margin["expected_sale_price"],
                                     "net_profit": margin["net_profit"],
                                     "net_margin_rate": margin["net_margin_rate"],

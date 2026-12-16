@@ -106,6 +106,10 @@
               <input type="checkbox" id="chkOnlySale" />
               <span>할인만</span>
             </label>
+            <label class="toggle-chip" title="의약품·주류·의료기기 등 법령상 당근 판매금지 품목 숨기기">
+              <input type="checkbox" id="chkHideProhibited" />
+              <span>금지숨김</span>
+            </label>
           </div>
           <!-- 카테고리 칩 -->
           <div id="categoryChips" class="chip-scroll"></div>
@@ -132,7 +136,8 @@
 
           <div class="quick-presets">
             <span class="preset-label">테스트 예시:</span>
-            <button class="chip-btn" data-calc-sample="오쏘몰 이뮨 멀티비타민 미네랄 30일분|79900">💊 오쏘몰(통과)</button>
+            <button class="chip-btn" data-calc-sample="오쏘몰 이뮨 멀티비타민 미네랄 30일분|79900">💊 오쏘몰(건기식주의)</button>
+            <button class="chip-btn" data-calc-sample="타이레놀 500mg 일반의약품|9900">⛔ 타이레놀(법령금지)</button>
             <button class="chip-btn" data-calc-sample="노르웨이 생연어 필렛 1.5kg|46900">🐟 생연어(신선제외)</button>
             <button class="chip-btn" data-calc-sample="커클랜드 바스 티슈 30롤 화장지|24990">🧻 30롤휴지(부피제외)</button>
           </div>
@@ -368,8 +373,17 @@
             </div>
 
             <div class="form-group">
+              <label for="setPricingBasis">순이익 산정 기준가</label>
+              <select id="setPricingBasis" class="select-input full">
+                <option value="daangn_real" selected>🥕 당근 실매물 시세 우선 (매물 없을 시 네이버 비율)</option>
+                <option value="naver_ratio">🟢 네이버 최저가 비율(%) 기준</option>
+              </select>
+              <span class="field-hint">당근에 동일 규격 경쟁 매물이 있으면 당근 실매물 시세를 우선 반영해 보수적으로 마진을 계산합니다.</span>
+            </div>
+
+            <div class="form-group">
               <div class="row-between">
-                <label for="setResaleRatio">당근 예상 판매가 (네이버 최저가 대비)</label>
+                <label for="setResaleRatio">네이버 기준 판매가 비율 (당근 매물 없을 때)</label>
                 <strong id="resaleRatioLabel" class="accent-text">90%</strong>
               </div>
               <input type="range" id="setResaleRatio" min="75" max="100" step="1" value="90" />

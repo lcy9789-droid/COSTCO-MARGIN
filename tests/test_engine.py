@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import create_server  # noqa: E402
+from backend.compliance import evaluate_legal_compliance  # noqa: E402
 from backend.costco_sources import SAMPLE_COSTCO_CATALOG, parse_bulk_costco_text  # noqa: E402
+from backend.daangn_client import match_daangn_market_prices, parse_daangn_search_html  # noqa: E402
 from backend.filters import evaluate_product_eligibility  # noqa: E402
 from backend.margin import calculate_margin, generate_karrot_post  # noqa: E402
 from backend.matcher import match_best_naver_prices  # noqa: E402
@@ -239,6 +241,68 @@ class TestMatcherAndMargin(unittest.TestCase):
 
         all_items = parse_naver_search_html(fake_html, exclude_oversea=False)
         self.assertEqual(len(all_items), 2)
+
+    def test_legal_compliance_warnings(self) -> None:
+        self.assertEqual(evaluate_legal_compliance("타이레놀 500mg 일반의약품").level, "PROHIBITED")
+        self.assertEqual(evaluate_legal_compliance("커클랜드 나파밸리 레드와인 750ml").level, "PROHIBITED")
+        self.assertEqual(evaluate_legal_compliance("오므론 자동 혈압계").level, "PROHIBITED")
+        # 주류 오탐 방지
+        self.assertNotEqual(evaluate_legal_compliance("리델 레드와인 잔 4개입", "주방/생활").level, "PROHIBITED")
+        self.assertNotEqual(evaluate_legal_compliance("스카치브라이트 옥수수 그물망사수세미 10개", "주방/생활").level, "PROHIBITED")
+        self.assertNotEqual(evaluate_legal_compliance("하이네켄 논알콜 0.0% 맥주", "상온식품/커피").level, "PROHIBITED")
+        # 건강기능식품 리셀 주의
+        hff = evaluate_legal_compliance("오쏘몰 이뮨 멀티비타민 30일분", "건강기능식품")
+        self.assertEqual(hff.level, "CAUTION")
+        self.assertIn("건강기능식품", hff.law)
+        # 일반 공산품은 경고 없음
+        self.assertEqual(evaluate_legal_compliance("스탠리 퀜처 텀블러 887ml", "주방/생활").level, "NONE")
+
+    def test_daangn_parser_and_real_margin_basis(self) -> None:
+        fake_daangn = '''
+        <script>
+        window.__remixContext = {"state":{"loaderData":{"routes/_buy-sell-shell":{"buySellArticles":[
+            {"id":"1","title":"오쏘몰 이뮨 멀티비타민 30개입 미개봉 새상품","price":"76000","status":"Ongoing","region":{"name":"방배2동"},"content":"미개봉 새상품입니다","createdAt":"2026-12-10T00:00:00Z","href":"/kr/buy-sell/1/"},
+            {"id":"2","title":"오쏘몰 이뮨 멀티비타민 7개입 미개봉","price":"25000","status":"Ongoing","region":{"name":"반포동"},"content":"7개입","createdAt":"2026-12-11T00:00:00Z","href":"/kr/buy-sell/2/"},
+            {"id":"3","title":"오쏘몰 이뮨 멀티비타민 30개입 개봉 3병먹음","price":"40000","status":"Ongoing","region":{"name":"역삼동"},"content":"개봉해서 몇번 먹었습니다","createdAt":"2026-12-12T00:00:00Z","href":"/kr/buy-sell/3/"}
+        ]}}}};
+        </script>
+        '''
+        arts = parse_daangn_search_html(fake_daangn)
+        self.assertEqual(len(arts), 3)
+
+        matched = match_daangn_market_prices(
+            costco_name="오쏘몰 이뮨 멀티비타민 미네랄 30개입",
+            costco_brand="오쏘몰",
+            costco_price=79900,
+            articles=arts,
+        )
+        self.assertTrue(matched["found"])
+        self.assertEqual(matched["daangn_listing_count"], 1)
+        self.assertEqual(matched["daangn_median_price"], 76000)
+
+        # 당근 실매물이 네이버보다 싸게 풀린 함정 상품 검증 (예: 한미양행 콘드로이친 사례)
+        m_real = calculate_margin(
+            costco_online_price=24990,
+            naver_lowest_price=33760,
+            daangn_median_price=23000,
+            daangn_min_price=23000,
+            daangn_listing_count=2,
+            settings={"pricing_basis": "daangn_real", "resale_price_ratio": 0.90, "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertEqual(m_real["sale_price_source"], "daangn_real")
+        self.assertEqual(m_real["expected_sale_price"], 23000)
+        self.assertLess(m_real["net_profit"], 0)
+
+        m_naver = calculate_margin(
+            costco_online_price=24990,
+            naver_lowest_price=33760,
+            daangn_median_price=23000,
+            daangn_min_price=23000,
+            daangn_listing_count=2,
+            settings={"pricing_basis": "naver_ratio", "resale_price_ratio": 0.90, "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertEqual(m_naver["sale_price_source"], "naver_ratio")
+        self.assertGreater(m_naver["net_profit"], 5000)
 
     def test_bulk_text_parser(self) -> None:
         sample_txt = """

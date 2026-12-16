@@ -13,8 +13,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from backend.compliance import evaluate_legal_compliance  # noqa: E402
 from backend.config import DEFAULT_SETTINGS, FRONTEND_DIR  # noqa: E402
 from backend.costco_sources import fetch_costco_online_live  # noqa: E402
+from backend.daangn_client import get_daangn_client  # noqa: E402
 from backend.db import Database, utc_now_iso  # noqa: E402
 from backend.filters import evaluate_product_eligibility  # noqa: E402
 from backend.margin import calculate_margin  # noqa: E402
@@ -80,7 +82,9 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
     allowed_cnt = 0
     excluded_cnt = 0
     matched_cnt = 0
+    daangn_matched_cnt = 0
     profitable_cnt = 0
+    daangn_client = get_daangn_client()
 
     for idx, raw in enumerate(raw_items, start=1):
         dec = evaluate_product_eligibility(
@@ -94,6 +98,13 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
             costco_url=raw.get("costco_url", ""),
             is_tire=bool(raw.get("is_tire", False)),
             settings=settings,
+        )
+        compliance = evaluate_legal_compliance(
+            name=raw["name"],
+            category=raw.get("category", ""),
+            subcategory=raw.get("subcategory", ""),
+            costco_url=raw.get("costco_url", ""),
+            description=raw.get("description", ""),
         )
 
         rec: dict[str, Any] = {
@@ -118,6 +129,7 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
             "filter_status": dec.status,
             "filter_category": dec.category_code,
             "exclude_reason": dec.reason,
+            **compliance.to_dict(),
             "is_watched": False,
         }
 
@@ -129,7 +141,6 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
                 costco_price=rec["costco_price"],
                 allow_live=True,
             )
-            # 실시간 매칭 실패 시 이전 스냅샷의 네이버가 보존
             if not matched["matched"] and raw.get("naver_lowest_price"):
                 rec["naver_lowest_price"] = int(raw["naver_lowest_price"])
                 rec["naver_median_price"] = int(raw.get("naver_median_price") or raw["naver_lowest_price"])
@@ -156,15 +167,45 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
             if rec["naver_lowest_price"] > 0:
                 matched_cnt += 1
 
+            # 당근마켓 실매물 시세 파싱 (네이버 최저가가 코스트코가보다 높아 마진 여지가 있는 상품만 정밀 조회)
+            should_daangn = rec["naver_lowest_price"] > rec["costco_price"]
+            daangn_res = daangn_client.match_product(
+                costco_name=rec["name"],
+                costco_brand=rec["brand"],
+                costco_price=rec["costco_price"],
+                allow_live=should_daangn,
+            )
+            if not daangn_res["found"] and raw.get("daangn_median_price"):
+                rec["daangn_listing_count"] = int(raw.get("daangn_listing_count") or 0)
+                rec["daangn_min_price"] = int(raw.get("daangn_min_price") or 0)
+                rec["daangn_median_price"] = int(raw.get("daangn_median_price") or 0)
+                rec["daangn_avg_price"] = int(raw.get("daangn_avg_price") or 0)
+                rec["daangn_top_listings"] = raw.get("daangn_top_listings", [])
+                rec["daangn_search_url"] = raw.get("daangn_search_url", daangn_res["daangn_search_url"])
+            else:
+                rec["daangn_listing_count"] = daangn_res["daangn_listing_count"]
+                rec["daangn_min_price"] = daangn_res["daangn_min_price"]
+                rec["daangn_median_price"] = daangn_res["daangn_median_price"]
+                rec["daangn_avg_price"] = daangn_res["daangn_avg_price"]
+                rec["daangn_top_listings"] = daangn_res["daangn_top_listings"]
+                rec["daangn_search_url"] = daangn_res["daangn_search_url"]
+
+            if rec["daangn_listing_count"] > 0:
+                daangn_matched_cnt += 1
+
             margin = calculate_margin(
                 costco_online_price=rec["costco_price"],
                 naver_lowest_price=rec["naver_lowest_price"],
                 costco_offline_price=rec["costco_offline_price"],
                 match_confidence=rec["naver_match_confidence"],
+                daangn_median_price=rec["daangn_median_price"],
+                daangn_min_price=rec["daangn_min_price"],
+                daangn_listing_count=rec["daangn_listing_count"],
                 settings=settings,
             )
             rec.update(
                 {
+                    "sale_price_source": margin["sale_price_source"],
                     "expected_sale_price": margin["expected_sale_price"],
                     "net_profit": margin["net_profit"],
                     "net_margin_rate": margin["net_margin_rate"],
@@ -188,6 +229,13 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
                     "naver_matched_image": "",
                     "naver_top_matches": [],
                     "naver_source": "none",
+                    "daangn_listing_count": 0,
+                    "daangn_min_price": 0,
+                    "daangn_median_price": 0,
+                    "daangn_avg_price": 0,
+                    "daangn_top_listings": [],
+                    "daangn_search_url": "",
+                    "sale_price_source": "none",
                     "expected_sale_price": 0,
                     "net_profit": 0,
                     "net_margin_rate": 0.0,
@@ -198,11 +246,13 @@ def build_live_snapshot(max_items: int = 120) -> dict[str, Any]:
             )
         products.append(rec)
         if idx % 20 == 0:
-            print(f"  진행: {idx}/{len(raw_items)} (통과 {allowed_cnt}, 플러스마진 {profitable_cnt}, 제외 {excluded_cnt})")
+            print(
+                f"  진행: {idx}/{len(raw_items)} (통과 {allowed_cnt}, 당근실매물 {daangn_matched_cnt}, 플러스마진 {profitable_cnt}, 제외 {excluded_cnt})"
+            )
 
     finished_at = utc_now_iso()
     summary_msg = (
-        f"{source_note} | 총 {len(products)}개 처리: 통과 {allowed_cnt}개(플러스마진 {profitable_cnt}개) / 제외 {excluded_cnt}개"
+        f"{source_note} | 총 {len(products)}개: 통과 {allowed_cnt}개(당근실매물 {daangn_matched_cnt}개 · 플러스마진 {profitable_cnt}개) / 제외 {excluded_cnt}개"
     )
     prev_logs = []
     if SNAPSHOT_PATH.is_file():

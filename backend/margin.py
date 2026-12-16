@@ -1,4 +1,4 @@
-"""C2C(당근 동네 직거래 / 택배) 마진 계산, 추천 등급, 당근 판매글 생성 엔진."""
+"""C2C(당근 실매물 시세 기준 / 네이버 비율 기준) 마진 계산, 추천 등급, 당근 판매글 생성 엔진."""
 
 from __future__ import annotations
 
@@ -19,12 +19,16 @@ def calculate_margin(
     naver_lowest_price: int,
     costco_offline_price: int | None = None,
     match_confidence: float = 80.0,
+    daangn_median_price: int = 0,
+    daangn_min_price: int = 0,
+    daangn_listing_count: int = 0,
     settings: dict[str, Any] | None = None,
     resale_price_ratio_override: float | None = None,
     shipping_cost_override: int | None = None,
     platform_fee_rate_override: float | None = None,
+    pricing_basis_override: str | None = None,
 ) -> dict[str, Any]:
-    """코스트코 매입가 vs 네이버 최저가 기반 당근 C2C 실전 순마진 계산."""
+    """코스트코 매입가 vs 네이버 최저가 + 당근 실매물 시세 기반 C2C 실전 순마진 계산."""
     cfg = settings or {}
     offline_discount_pct = float(cfg.get("costco_offline_discount_pct", 0.0) or 0.0)
 
@@ -56,12 +60,18 @@ def calculate_margin(
         if platform_fee_rate_override is not None
         else float(cfg.get("platform_fee_rate", 0.0) or 0.0)
     )
+    pricing_basis = str(pricing_basis_override or cfg.get("pricing_basis", "daangn_real") or "daangn_real")
 
-    if effective_costco_price <= 0 or naver_lowest_price <= 0:
+    has_daangn = int(daangn_median_price or 0) > 0 and int(daangn_listing_count or 0) > 0
+
+    if effective_costco_price <= 0 or (naver_lowest_price <= 0 and not has_daangn):
         return {
             "effective_costco_price": effective_costco_price,
             "price_basis": price_basis,
+            "sale_price_source": "none",
             "naver_lowest_price": naver_lowest_price,
+            "daangn_median_price": int(daangn_median_price or 0),
+            "daangn_min_price": int(daangn_min_price or 0),
             "resale_price_ratio": resale_ratio,
             "expected_sale_price": 0,
             "shipping_cost": shipping_cost,
@@ -76,19 +86,34 @@ def calculate_margin(
             "deal_score": 0.0,
         }
 
-    expected_sale_price = round_to_market_price(naver_lowest_price * resale_ratio)
+    # 예상 판매가 산출: 당근 실매물 기준(2번 모드) 우선, 매물 없으면 네이버 비율 폴백
+    if pricing_basis == "daangn_real" and has_daangn:
+        if naver_lowest_price > 0:
+            # 당근 실매물 중간가와 네이버 최저가 중 보수적인 시세 적용 (네이버보다 비싸게 팔기 어려우므로)
+            target_raw = min(int(daangn_median_price), int(naver_lowest_price))
+        else:
+            target_raw = int(daangn_median_price)
+        expected_sale_price = round_to_market_price(target_raw)
+        sale_price_source = "daangn_real"
+    else:
+        expected_sale_price = round_to_market_price(naver_lowest_price * resale_ratio)
+        sale_price_source = "naver_ratio"
+
     platform_fee = int(round(expected_sale_price * fee_rate))
-    gross_spread = naver_lowest_price - effective_costco_price
+    ref_market = naver_lowest_price if naver_lowest_price > 0 else int(daangn_median_price or 0)
+    gross_spread = ref_market - effective_costco_price
     gross_margin_rate = round((gross_spread / effective_costco_price) * 100.0, 1)
     net_profit = expected_sale_price - effective_costco_price - shipping_cost - platform_fee
     net_margin_rate = round((net_profit / effective_costco_price) * 100.0, 1)
-    buyer_savings = max(0, naver_lowest_price - expected_sale_price)
+    buyer_savings = max(0, naver_lowest_price - expected_sale_price) if naver_lowest_price > 0 else 0
+
+    eff_conf = max(match_confidence, 80.0) if sale_price_source == "daangn_real" else match_confidence
 
     # 추천 등급 산정
-    if net_profit >= 15000 and net_margin_rate >= 18.0 and match_confidence >= 65.0:
+    if net_profit >= 15000 and net_margin_rate >= 18.0 and eff_conf >= 65.0:
         grade = "S"
         grade_label = "초고마진 꿀매"
-    elif net_profit >= 8000 and net_margin_rate >= 12.0 and match_confidence >= 55.0:
+    elif net_profit >= 8000 and net_margin_rate >= 12.0 and eff_conf >= 55.0:
         grade = "A"
         grade_label = "추천 마진"
     elif net_profit >= 4000 and net_margin_rate >= 7.0:
@@ -98,16 +123,18 @@ def calculate_margin(
         grade = "C"
         grade_label = "마진 낮음"
 
-    # 종합 추천 점수 (0~100): 순이익 45% + 수익률 35% + 매칭신뢰도 20%
     profit_component = min(45.0, max(0.0, (net_profit / 30000.0) * 45.0))
     rate_component = min(35.0, max(0.0, (net_margin_rate / 35.0) * 35.0))
-    conf_component = min(20.0, max(0.0, (match_confidence / 100.0) * 20.0))
+    conf_component = min(20.0, max(0.0, (eff_conf / 100.0) * 20.0))
     deal_score = round(profit_component + rate_component + conf_component, 1)
 
     return {
         "effective_costco_price": effective_costco_price,
         "price_basis": price_basis,
+        "sale_price_source": sale_price_source,
         "naver_lowest_price": naver_lowest_price,
+        "daangn_median_price": int(daangn_median_price or 0),
+        "daangn_min_price": int(daangn_min_price or 0),
         "resale_price_ratio": resale_ratio,
         "expected_sale_price": expected_sale_price,
         "shipping_cost": shipping_cost,

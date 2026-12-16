@@ -11,6 +11,7 @@
     sort: "profit_desc",
     minProfit: "1",
     onlyOnSale: false,
+    hideProhibited: false,
     currentModalProduct: null,
     deferredInstallPrompt: null,
   };
@@ -89,6 +90,9 @@
   function staticDefaultSettings(snapSettings) {
     return {
       naver_fetch_mode: "web_direct",
+      enable_daangn_fetch: true,
+      pricing_basis: "daangn_real",
+      hide_prohibited_legal: false,
       auto_update_enabled: true,
       auto_update_interval_min: 60,
       costco_fetch_count: 120,
@@ -107,6 +111,64 @@
     };
   }
 
+  function staticCheckLegal(name, category) {
+    const low = `${name || ""} ${category || ""}`.toLowerCase();
+    const medKws = ["의약품", "타이레놀", "이부프로펜", "애드빌", "아스피린", "감기약", "진통제", "해열제", "연고", "후시딘", "마데카솔", "파스", "소화제", "멜라토닌", "점안액", "안약"];
+    for (const kw of medKws) {
+      if (low.includes(kw)) {
+        return {
+          legal_warning_level: "PROHIBITED",
+          legal_warning_badge: "⛔ 의약품 판매금지",
+          legal_warning_law: "약사법",
+          legal_warning_message: `의약품('${kw}')은 약사법상 온라인·당근마켓 개인간 거래가 전면 금지되어 있습니다.`,
+        };
+      }
+    }
+    const safeAlc = ["와인잔", "와인 잔", "와인오프너", "와인 오프너", "와인셀러", "와인 글라스", "맥주효모", "논알콜", "무알콜", "0.0%", "샴페인 잔", "위스키 잔", "하이볼 잔"];
+    const alcKws = ["와인", "위스키", "샴페인", "보드카", "맥주", "소주", "사케", "막걸리", "하이볼"];
+    if (!safeAlc.some((s) => low.includes(s))) {
+      for (const kw of alcKws) {
+        if (low.includes(kw)) {
+          return {
+            legal_warning_level: "PROHIBITED",
+            legal_warning_badge: "⛔ 주류 판매금지",
+            legal_warning_law: "주세법",
+            legal_warning_message: `주류('${kw}')는 주세법상 개인간 재판매가 엄격히 금지되어 있습니다.`,
+          };
+        }
+      }
+    }
+    const devKws = ["혈압계", "혈당계", "체온계", "의료기기", "콘택트렌즈", "보청기", "임신테스트기", "자가진단키트", "전자담배", "담배"];
+    for (const kw of devKws) {
+      if (low.includes(kw)) {
+        return {
+          legal_warning_level: "PROHIBITED",
+          legal_warning_badge: kw.includes("담배") ? "⛔ 담배류 판매금지" : "⛔ 의료기기 판매금지",
+          legal_warning_law: kw.includes("담배") ? "담배사업법" : "의료기기법",
+          legal_warning_message: `해당 품목('${kw}')은 관련 법령상 개인간 판매가 금지되어 있습니다.`,
+        };
+      }
+    }
+    const hffKws = ["건강기능식품", "비타민", "오메가", "유산균", "콘드로이친", "밀크씨슬", "루테인", "마그네슘", "달맞이꽃", "홍삼", "효소", "오쏘몰", "센트룸", "락토핏", "영양제", "콜라겐"];
+    if (hffKws.some((kw) => low.includes(kw))) {
+      return {
+        legal_warning_level: "CAUTION",
+        legal_warning_badge: "⚠️ 건기식 리셀주의",
+        legal_warning_law: "건강기능식품에 관한 법률",
+        legal_warning_message: "건강기능식품은 자가소비 잔여분에 한해 연 10회·누적 30만원 이하(미개봉·소비기한 6개월 이상)만 개인 거래가 허용되며, 영리 목적 반복 리셀은 영업신고 없이 판매 시 법령 위반 소지가 있습니다.",
+      };
+    }
+    if (low.includes("뷰티") || low.includes("화장품") || low.includes("크림") || low.includes("치약") || low.includes("가글")) {
+      return {
+        legal_warning_level: "CAUTION",
+        legal_warning_badge: "⚠️ 소분·개봉 금지",
+        legal_warning_law: "화장품법 / 약사법",
+        legal_warning_message: "미개봉 완제품 거래는 가능하나, 대용량 세트를 뜯어 소분 판매하거나 개봉·샘플 판매 시 법령 위반 소지가 있습니다.",
+      };
+    }
+    return { legal_warning_level: "NONE", legal_warning_badge: "", legal_warning_law: "", legal_warning_message: "" };
+  }
+
   function staticEvalMargin(p, s) {
     const offDisc = Number(s.costco_offline_discount_pct || 0);
     let effCostco = Number(p.costco_price || 0);
@@ -116,13 +178,18 @@
       effCostco = roundMarketPrice(effCostco * (1 - offDisc / 100));
     }
     const naverLow = Number(p.naver_lowest_price || 0);
+    const daangnMed = Number(p.daangn_median_price || 0);
+    const daangnCnt = Number(p.daangn_listing_count || 0);
+    const hasDaangn = daangnMed > 0 && daangnCnt > 0;
+    const basis = s.pricing_basis || "daangn_real";
     const ratio = Number(s.resale_price_ratio || 0.9);
     const ship = Number(s.shipping_cost || 0);
     const feeRate = Number(s.platform_fee_rate || 0);
     const conf = Number(p.naver_match_confidence || 0);
-    if (effCostco <= 0 || naverLow <= 0) {
+    if (effCostco <= 0 || (naverLow <= 0 && !hasDaangn)) {
       return {
         effective_costco_price: effCostco,
+        sale_price_source: "none",
         expected_sale_price: 0,
         gross_spread: 0,
         net_profit: 0,
@@ -131,24 +198,36 @@
         deal_score: 0,
       };
     }
-    const expected = roundMarketPrice(naverLow * ratio);
+    let expected = 0;
+    let salePriceSource = "naver_ratio";
+    if (basis === "daangn_real" && hasDaangn) {
+      const targetRaw = naverLow > 0 ? Math.min(daangnMed, naverLow) : daangnMed;
+      expected = roundMarketPrice(targetRaw);
+      salePriceSource = "daangn_real";
+    } else {
+      expected = roundMarketPrice(naverLow * ratio);
+      salePriceSource = "naver_ratio";
+    }
     const fee = Math.round(expected * feeRate);
-    const spread = naverLow - effCostco;
+    const refMarket = naverLow > 0 ? naverLow : daangnMed;
+    const spread = refMarket - effCostco;
     const net = expected - effCostco - ship - fee;
     const roi = Number(((net / effCostco) * 100).toFixed(1));
+    const effConf = salePriceSource === "daangn_real" ? Math.max(conf, 80) : conf;
     let grade = "C";
-    if (net >= 15000 && roi >= 18 && conf >= 65) grade = "S";
-    else if (net >= 8000 && roi >= 12 && conf >= 55) grade = "A";
+    if (net >= 15000 && roi >= 18 && effConf >= 65) grade = "S";
+    else if (net >= 8000 && roi >= 12 && effConf >= 55) grade = "A";
     else if (net >= 4000 && roi >= 7) grade = "B";
     const score = Number(
       (
         Math.min(45, Math.max(0, (net / 30000) * 45)) +
         Math.min(35, Math.max(0, (roi / 35) * 35)) +
-        Math.min(20, Math.max(0, (conf / 100) * 20))
+        Math.min(20, Math.max(0, (effConf / 100) * 20))
       ).toFixed(1)
     );
     return {
       effective_costco_price: effCostco,
+      sale_price_source: salePriceSource,
       expected_sale_price: expected,
       gross_spread: spread,
       net_profit: net,
@@ -238,11 +317,14 @@
         filterStatus = p.manual_override;
       }
       const m = staticEvalMargin(p, s);
+      const legal = p.legal_warning_level ? {} : staticCheckLegal(p.name, p.category);
       return {
         ...p,
+        ...legal,
         filter_status: filterStatus,
         filter_category: filterCat,
         exclude_reason: excludeReason,
+        sale_price_source: m.sale_price_source,
         expected_sale_price: m.expected_sale_price,
         net_profit: m.net_profit,
         net_margin_rate: m.net_margin_rate,
@@ -298,6 +380,7 @@
         naver_configured: true,
         static_mode: true,
         trade_mode: s.trade_mode,
+        pricing_basis: s.pricing_basis || "daangn_real",
         resale_price_ratio: s.resale_price_ratio,
         shipping_cost: s.shipping_cost,
         platform_fee_rate: s.platform_fee_rate,
@@ -335,12 +418,14 @@
       const q = (qs.get("q") || "").trim().toLowerCase();
       const onlySale = qs.get("only_on_sale") === "1";
       const onlyWatch = qs.get("only_watched") === "1";
+      const hideProhibited = qs.get("hide_prohibited") === "1";
       const minP = qs.get("min_profit");
       const sort = qs.get("sort") || "profit_desc";
       const limit = Number(qs.get("limit") || 120);
 
       let list = staticRuntime.products.slice();
       if (fStatus === "allowed" || fStatus === "excluded") list = list.filter((p) => p.filter_status === fStatus);
+      if (hideProhibited) list = list.filter((p) => p.legal_warning_level !== "PROHIBITED");
       if (cat && cat !== "전체") list = list.filter((p) => p.category === cat);
       if (q) list = list.filter((p) => `${p.name} ${p.brand} ${p.category} ${p.naver_matched_title}`.toLowerCase().includes(q));
       if (onlySale) list = list.filter((p) => p.is_on_sale);
@@ -447,16 +532,26 @@
       const costcoPrice = Number(body.costco_price || 0);
       const naverOv = Number(body.naver_price_override || 0);
       const filter = staticCheckEligibility(name, "", null, s);
-      // 기존 스냅샷에서 유사 상품 네이버가 참조
+      const legal = staticCheckLegal(name, "");
       const similar = staticRuntime.products.find((p) =>
         p.name.toLowerCase().includes(name.toLowerCase().slice(0, 6))
       );
       const effNaver = naverOv > 0 ? naverOv : similar ? Number(similar.naver_lowest_price || 0) : 0;
+      const daangnMed = similar ? Number(similar.daangn_median_price || 0) : 0;
+      const daangnCnt = similar ? Number(similar.daangn_listing_count || 0) : 0;
       const margin = staticEvalMargin(
-        { costco_price: costcoPrice, costco_offline_price: costcoPrice, naver_lowest_price: effNaver, naver_match_confidence: effNaver ? 90 : 0 },
+        {
+          costco_price: costcoPrice,
+          costco_offline_price: costcoPrice,
+          naver_lowest_price: effNaver,
+          naver_match_confidence: effNaver ? 90 : 0,
+          daangn_median_price: daangnMed,
+          daangn_listing_count: daangnCnt,
+        },
         s
       );
       const searchUrl = `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(name)}`;
+      const daangnSearchUrl = `https://www.daangn.com/kr/search/buy-sell/?q=${encodeURIComponent(name)}`;
       let savedId = null;
       if (body.save_to_db) {
         const customs = lsRead(STATIC_LS.customProducts, []);
@@ -474,12 +569,18 @@
           filter_status: filter.status,
           filter_category: filter.category_code,
           exclude_reason: filter.reason,
+          ...legal,
           naver_lowest_price: effNaver,
           naver_match_confidence: effNaver ? 90 : 0,
           naver_matched_title: name,
           naver_matched_url: searchUrl,
           naver_top_matches: [],
           naver_source: naverOv > 0 ? "manual_override" : "naver_web_live",
+          daangn_listing_count: daangnCnt,
+          daangn_median_price: daangnMed,
+          daangn_min_price: similar ? Number(similar.daangn_min_price || 0) : 0,
+          daangn_top_listings: similar ? similar.daangn_top_listings || [] : [],
+          daangn_search_url: daangnSearchUrl,
         });
         lsWrite(STATIC_LS.customProducts, customs);
         staticRebuildProducts();
@@ -489,10 +590,18 @@
         name,
         category: "매장현장입력",
         filter,
+        legal,
         naver: {
           effective_naver_price: effNaver,
           match_confidence: effNaver ? 90 : 0,
           search_url: searchUrl,
+        },
+        daangn: {
+          found: daangnCnt > 0,
+          daangn_listing_count: daangnCnt,
+          daangn_median_price: daangnMed,
+          daangn_min_price: similar ? Number(similar.daangn_min_price || 0) : 0,
+          daangn_search_url: daangnSearchUrl,
         },
         margin,
         saved_product_id: savedId,
@@ -789,8 +898,9 @@
     $("#statAllowedTotal").textContent = highGrade > 0 ? `S·A급 ${highGrade}건 · 손해 숨김` : `통과 ${stats.allowed_count}건 중 마진(+)`;
     $("#statTopProfit").textContent = signedWon(Math.max(0, stats.top_profit || 0));
     const ratioPct = Math.round((data.resale_price_ratio || 0.9) * 100);
-    const modeTxt = data.trade_mode === "parcel" ? "택배포함" : "직거래 0원";
-    $("#statMarginBasis").textContent = `최저가 ${ratioPct}% · ${modeTxt}`;
+    const basisTxt = data.pricing_basis === "naver_ratio" ? `네이버 ${ratioPct}%` : "🥕 당근실매물 우선";
+    const modeTxt = data.trade_mode === "parcel" ? "택배" : "직거래";
+    $("#statMarginBasis").textContent = `${basisTxt} · ${modeTxt}`;
 
     $("#statExcludedTotal").textContent = `${stats.excluded_count}건`;
     $("#statExcludedBreakdown").textContent = `신선 ${stats.excluded_perishable} · 부피 ${stats.excluded_bulky}`;
@@ -836,6 +946,9 @@
     }
     if (state.onlyOnSale) {
       params.set("only_on_sale", "1");
+    }
+    if (state.hideProhibited) {
+      params.set("hide_prohibited", "1");
     }
 
     const res = await api(`/api/products?${params.toString()}`);
@@ -884,6 +997,30 @@
     });
   }
 
+  function buildLegalBadgeHtml(p) {
+    const lvl = p.legal_warning_level || "NONE";
+    if (lvl === "PROHIBITED") {
+      return `<span class="badge badge-legal-prohibited" title="${esc(p.legal_warning_message || "")}">${esc(p.legal_warning_badge || "⛔ 법령판매금지")}</span>`;
+    }
+    if (lvl === "CAUTION") {
+      return `<span class="badge badge-legal-caution" title="${esc(p.legal_warning_message || "")}">${esc(p.legal_warning_badge || "⚠️ 리셀주의")}</span>`;
+    }
+    return "";
+  }
+
+  function buildLegalAlertBoxHtml(obj) {
+    const lvl = (obj && obj.legal_warning_level) || "NONE";
+    if (lvl !== "PROHIBITED" && lvl !== "CAUTION") return "";
+    const cls = lvl === "PROHIBITED" ? "prohibited" : "caution";
+    const titlePrefix = lvl === "PROHIBITED" ? "⛔ 당근 거래 법령위반 경고" : "⚠️ C2C 리셀 법령 주의";
+    return `
+      <div class="legal-alert-box ${cls}">
+        <strong>${titlePrefix} · ${esc(obj.legal_warning_badge || "")} (${esc(obj.legal_warning_law || "관련 법령")})</strong>
+        <span>${esc(obj.legal_warning_message || "")}</span>
+      </div>
+    `;
+  }
+
   function buildDealCardHtml(p) {
     const effectiveCostco = p.costco_offline_price || p.costco_price;
     const isOffline = Boolean(p.costco_offline_price);
@@ -893,26 +1030,34 @@
         ? `<span class="badge badge-sale">-${won(p.costco_discount)} 할인</span>`
         : "";
     const offlineBadge = isOffline ? `<span class="badge badge-B">매장가 적용</span>` : "";
+    const legalBadge = buildLegalBadgeHtml(p);
+    const cardExtraCls = p.legal_warning_level === "PROHIBITED" ? "legal-prohibited" : "";
     const weightTxt = p.weight_kg ? `${Number(p.weight_kg).toFixed(1)}kg` : "상온";
     const confTxt = p.naver_match_confidence ? `매칭 ${Math.round(p.naver_match_confidence)}%` : "미매칭";
-    const sourceLabel =
-      p.naver_source === "naver_web_live"
-        ? "네이버 실시간파싱"
-        : p.naver_source === "naver_api_live"
-        ? "네이버 API"
-        : p.naver_source === "manual_override"
-        ? "수동최저가"
-        : "시세확인";
     const thumbHtml = p.image_url
       ? `<img src="${esc(p.image_url)}" alt="" class="deal-thumb" loading="lazy" onerror="this.style.display='none'" />`
       : "";
 
+    const hasDaangn = Number(p.daangn_listing_count || 0) > 0 && Number(p.daangn_median_price || 0) > 0;
+    const daangnStripHtml = hasDaangn
+      ? `<div class="daangn-strip">
+           <span>🥕 당근 실매물 ${p.daangn_listing_count}건</span>
+           <span>중간 ${won(p.daangn_median_price)} · 최저 ${won(p.daangn_min_price)}</span>
+         </div>`
+      : `<div class="daangn-strip empty">
+           <span>🥕 당근 동일매물 없음</span>
+           <span>네이버 비율 추정 (${won(p.expected_sale_price)})</span>
+         </div>`;
+
+    const basisSub = p.sale_price_source === "daangn_real" ? "🥕 실매물기준" : `수익률 ${Number(p.net_margin_rate || 0).toFixed(1)}%`;
+
     return `
-      <article class="deal-card" data-id="${p.id}">
+      <article class="deal-card ${cardExtraCls}" data-id="${p.id}">
         <div class="deal-top">
           <div class="badge-row">
             <span class="badge badge-${esc(p.grade)}">${gradeLabel(p.grade)}</span>
             <span class="badge badge-muted">${esc(p.category)}</span>
+            ${legalBadge}
             ${saleBadge}
             ${offlineBadge}
           </div>
@@ -928,10 +1073,12 @@
             <div class="deal-meta-row">
               <span class="meta-pill">📦 ${esc(weightTxt)}</span>
               <span class="meta-pill">🎯 ${esc(confTxt)}</span>
-              <span class="meta-pill">🟢 ${esc(sourceLabel)}</span>
+              <span class="meta-pill">${p.sale_price_source === "daangn_real" ? "🥕 당근기준" : "🟢 네이버기준"}</span>
             </div>
           </div>
         </div>
+
+        ${daangnStripHtml}
 
         <div class="price-strip">
           <div class="price-col">
@@ -942,12 +1089,12 @@
           <div class="price-col">
             <span class="price-label">네이버 최저가</span>
             <span class="price-val naver">${p.naver_lowest_price > 0 ? won(p.naver_lowest_price) : "미조회"}</span>
-            <span class="price-sub">차익 ${signedWon(p.gross_spread)}</span>
+            <span class="price-sub">추천가 ${won(p.expected_sale_price)}</span>
           </div>
           <div class="price-col right">
             <span class="price-label">당근 예상순익</span>
             <span class="price-val ${profitCls}">${signedWon(p.net_profit)}</span>
-            <span class="price-sub">수익률 ${Number(p.net_margin_rate || 0).toFixed(1)}%</span>
+            <span class="price-sub">${esc(basisSub)} (${Number(p.net_margin_rate || 0).toFixed(1)}%)</span>
           </div>
         </div>
       </article>
@@ -964,6 +1111,7 @@
     $("#modalHeaderBadges").innerHTML = `
       <span class="badge badge-${esc(p.grade)}">${gradeLabel(p.grade)}</span>
       <span class="badge badge-muted">${esc(p.category)}</span>
+      ${buildLegalBadgeHtml(p)}
       ${p.is_on_sale && p.costco_discount > 0 ? `<span class="badge badge-sale">-${won(p.costco_discount)}</span>` : ""}
     `;
 
@@ -973,11 +1121,39 @@
     const feeRate = Number(summary.platform_fee_rate || 0);
     const effectiveCostco = p.costco_offline_price || p.costco_price;
     const naverLow = p.naver_lowest_price || 0;
-    const maxPrice = Math.max(effectiveCostco, naverLow, p.expected_sale_price || 0, 1);
+    const daangnMed = Number(p.daangn_median_price || 0);
+    const daangnMin = Number(p.daangn_min_price || 0);
+    const daangnCnt = Number(p.daangn_listing_count || 0);
+    const maxPrice = Math.max(effectiveCostco, naverLow, daangnMed, p.expected_sale_price || 0, 1);
 
     const naverSearchUrl =
       p.naver_matched_url ||
       `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(p.name)}`;
+    const daangnSearchUrl =
+      p.daangn_search_url ||
+      `https://www.daangn.com/kr/search/buy-sell/?q=${encodeURIComponent(p.name)}`;
+
+    const daangnListHtml = (p.daangn_top_listings || []).length
+      ? p.daangn_top_listings
+          .map(
+            (d) => `
+          <a class="match-link-item" href="${esc(d.url || daangnSearchUrl)}" target="_blank" rel="noopener">
+            <div>
+              <div class="match-title">${d.is_unopened ? "✨[미개봉] " : ""}${esc(d.title)}</div>
+              <div class="match-mall">📍 ${esc(d.region || "전국")} · ${esc(d.created_at || "판매중")} · 일치 ${Math.round(d.confidence || 0)}%</div>
+            </div>
+            <div class="match-price" style="color:var(--primary);">${won(d.price)} ↗</div>
+          </a>
+        `
+          )
+          .join("")
+      : `<a class="match-link-item" href="${esc(daangnSearchUrl)}" target="_blank" rel="noopener">
+          <div>
+            <div class="match-title">현재 동일 규격 당근 실매물이 없습니다</div>
+            <div class="match-mall">당근마켓에서 직접 검색해 경쟁 매물 확인하기</div>
+          </div>
+          <div class="match-price" style="color:var(--primary);">검색 ↗</div>
+        </a>`;
 
     const matchesHtml = (p.naver_top_matches || []).length
       ? p.naver_top_matches
@@ -1005,7 +1181,21 @@
       ? `<a href="${esc(p.costco_url)}" target="_blank" rel="noopener" class="meta-pill" style="color:var(--costco-blue);font-weight:700;text-decoration:none;">🛒 코스트코 페이지 ↗</a>`
       : "";
 
+    const legalAlertHtml = buildLegalAlertBoxHtml(p);
+    const daangnCompareBarHtml =
+      daangnCnt > 0 && daangnMed > 0
+        ? `<div class="compare-row">
+             <div class="compare-head">
+               <span>🥕 당근 실매물 중간가 (${daangnCnt}건 · 최저 ${won(daangnMin)})</span>
+               <span class="accent-text">${won(daangnMed)}</span>
+             </div>
+             <div class="bar-track"><div class="bar-fill daangn" style="width:${Math.min(100, Math.round((daangnMed / maxPrice) * 100))}%"></div></div>
+           </div>`
+        : "";
+
     $("#modalBody").innerHTML = `
+      ${legalAlertHtml}
+
       <div>
         <h2 style="margin:0 0 6px;font-size:17px;line-height:1.35;">${esc(p.name)}</h2>
         ${p.description ? `<p class="subtext" style="margin-bottom:6px;">${esc(p.description)}</p>` : ""}
@@ -1017,9 +1207,9 @@
         </div>
       </div>
 
-      <!-- 가격 비교 시각화 -->
+      <!-- 가격 비교 시각화 (코스트코 vs 당근 실매물 vs 네이버 최저가) -->
       <div class="detail-section">
-        <h4>💰 가격 비교 한눈에 보기</h4>
+        <h4>💰 3단 가격 비교 (코스트코 · 당근 · 네이버)</h4>
         <div class="compare-bar-wrap">
           <div class="compare-row">
             <div class="compare-head">
@@ -1028,9 +1218,10 @@
             </div>
             <div class="bar-track"><div class="bar-fill costco" style="width:${Math.min(100, Math.round((effectiveCostco / maxPrice) * 100))}%"></div></div>
           </div>
+          ${daangnCompareBarHtml}
           <div class="compare-row">
             <div class="compare-head">
-              <span>당근 추천 판매가 (<span id="simRatioText">${defaultRatio}</span>%)</span>
+              <span>당근 추천 판매가 (${p.sale_price_source === "daangn_real" ? "실매물기준" : `<span id="simRatioText">${defaultRatio}</span>%`})</span>
               <span class="accent-text" id="simSalePrice">${won(p.expected_sale_price)}</span>
             </div>
             <div class="bar-track"><div class="bar-fill karrot" id="simKarrotBar" style="width:${Math.min(100, Math.round(((p.expected_sale_price || 0) / maxPrice) * 100))}%"></div></div>
@@ -1043,6 +1234,15 @@
             <div class="bar-track"><div class="bar-fill naver" style="width:${Math.min(100, Math.round((naverLow / maxPrice) * 100))}%"></div></div>
           </div>
         </div>
+      </div>
+
+      <!-- 당근 실제 경쟁 매물 TOP 3 -->
+      <div class="detail-section">
+        <div class="row-between" style="margin-bottom:8px;">
+          <h4 style="margin:0;">🥕 당근마켓 실제 경쟁 매물 (${daangnCnt}건)</h4>
+          <a href="${esc(daangnSearchUrl)}" target="_blank" rel="noopener" style="font-size:12px;font-weight:700;color:var(--primary);text-decoration:none;">당근에서 보기 ↗</a>
+        </div>
+        ${daangnListHtml}
       </div>
 
       <!-- 실시간 당근 판매가 시뮬레이터 -->
@@ -1112,7 +1312,8 @@
       const roi = effectiveCostco > 0 ? (net / effectiveCostco) * 100 : 0;
       const save = Math.max(0, naverLow - salePrice);
 
-      $("#simRatioText").textContent = String(pct);
+      const ratioEl = $("#simRatioText");
+      if (ratioEl) ratioEl.textContent = String(pct);
       $("#simSalePrice").textContent = won(salePrice);
       $("#simKarrotBar").style.width = `${Math.min(100, Math.round((salePrice / maxPrice) * 100))}%`;
       $("#simNetProfit").textContent = `${signedWon(net)} (${roi.toFixed(1)}%)`;
@@ -1242,12 +1443,16 @@
     area.classList.remove("hidden");
 
     const f = res.filter;
-    const n = res.naver;
+    const legal = res.legal || {};
+    const n = res.naver || {};
+    const d = res.daangn || {};
     const m = res.margin;
+    const legalBoxHtml = buildLegalAlertBoxHtml(legal);
 
     if (!f.allowed) {
       area.innerHTML = `
         <div class="card" style="border-color:rgba(224,49,49,0.45);background:var(--danger-soft);">
+          ${legalBoxHtml ? `<div style="margin-bottom:10px;">${legalBoxHtml}</div>` : ""}
           <div class="badge-row" style="margin-bottom:8px;">
             <span class="badge badge-danger">⛔ 리셀 제외 대상 (${esc(f.category_code)})</span>
             <span class="badge badge-muted">${esc(res.category)}</span>
@@ -1261,23 +1466,29 @@
     }
 
     const naverPrice = n.effective_naver_price || 0;
-    const naverNotice =
-      naverPrice > 0
-        ? `<span class="badge badge-A">네이버 최저가 매칭 성공 (${Math.round(n.match_confidence || 0)}%)</span>`
-        : `<span class="badge badge-muted">네이버 API 키 미설정 · 링크에서 최저가 확인 후 직접 입력 가능</span>`;
+    const daangnCnt = Number(d.daangn_listing_count || 0);
+    const daangnMed = Number(d.daangn_median_price || 0);
+    const daangnMin = Number(d.daangn_min_price || 0);
+    const daangnUrl = d.daangn_search_url || `https://www.daangn.com/kr/search/buy-sell/?q=${encodeURIComponent(res.name)}`;
+    const daangnStrip =
+      daangnCnt > 0 && daangnMed > 0
+        ? `<div class="daangn-strip" style="margin-bottom:10px;"><span>🥕 당근 실매물 ${daangnCnt}건</span><span>중간 ${won(daangnMed)} · 최저 ${won(daangnMin)}</span></div>`
+        : `<div class="daangn-strip empty" style="margin-bottom:10px;"><span>🥕 당근 동일매물 없음</span><span>네이버 비율로 추정</span></div>`;
 
     area.innerHTML = `
       <div class="card">
+        ${legalBoxHtml ? `<div style="margin-bottom:10px;">${legalBoxHtml}</div>` : ""}
         <div class="badge-row" style="margin-bottom:8px;">
           <span class="badge badge-${esc(m.grade)}">${gradeLabel(m.grade)}</span>
           <span class="badge badge-A">✅ 신선·부피 통과</span>
-          ${naverNotice}
+          ${buildLegalBadgeHtml(legal)}
         </div>
         <h3 style="margin:0 0 6px;">${esc(res.name)}</h3>
         <div class="deal-meta-row" style="margin-bottom:10px;">
           <span class="meta-pill">카테고리: ${esc(res.category)}</span>
           <span class="meta-pill">${esc(f.reason)}</span>
         </div>
+        ${daangnStrip}
         <div class="price-strip" style="margin-bottom:12px;">
           <div class="price-col">
             <span class="price-label">코스트코가</span>
@@ -1289,20 +1500,23 @@
           </div>
           <div class="price-col right">
             <span class="price-label">당근 예상순익</span>
-            <span class="price-val ${m.net_profit > 0 ? "profit-pos" : "profit-neg"}">${naverPrice > 0 ? signedWon(m.net_profit) : "-"}</span>
-            <span class="price-sub">${naverPrice > 0 ? `추천판매 ${won(m.expected_sale_price)}` : ""}</span>
+            <span class="price-val ${m.net_profit > 0 ? "profit-pos" : "profit-neg"}">${m.expected_sale_price > 0 ? signedWon(m.net_profit) : "-"}</span>
+            <span class="price-sub">${m.expected_sale_price > 0 ? `추천판매 ${won(m.expected_sale_price)}` : ""}</span>
           </div>
         </div>
         <div class="action-grid">
           <a href="${esc(n.search_url || "#")}" target="_blank" rel="noopener" class="btn btn-secondary" style="text-decoration:none;">
-            🟢 네이버 최저가 열기 ↗
+            🟢 네이버 열기 ↗
           </a>
-          ${
-            res.saved_product_id
-              ? `<button class="btn btn-primary" id="btnCalcOpenDetail">🔍 상세 · 당근글 생성</button>`
-              : `<button class="btn btn-primary" disabled>저장 안함</button>`
-          }
+          <a href="${esc(daangnUrl)}" target="_blank" rel="noopener" class="btn btn-secondary" style="text-decoration:none;">
+            🥕 당근 실매물 ↗
+          </a>
         </div>
+        ${
+          res.saved_product_id
+            ? `<button class="btn btn-primary btn-block" id="btnCalcOpenDetail" style="margin-top:8px;">🔍 상세 · 당근 판매글 생성</button>`
+            : ""
+        }
       </div>
     `;
 
@@ -1632,6 +1846,9 @@
     $$('input[name="trade_mode"]').forEach((r) => {
       r.checked = r.value === modeVal;
     });
+    if ($("#setPricingBasis")) {
+      $("#setPricingBasis").value = s.pricing_basis || "daangn_real";
+    }
 
     const ratioPct = Math.round((s.resale_price_ratio || 0.9) * 100);
     $("#setResaleRatio").value = String(ratioPct);
@@ -1759,6 +1976,7 @@
         body: {
           trade_mode: mode,
           size_filter_mode: mode,
+          pricing_basis: $("#setPricingBasis") ? $("#setPricingBasis").value : "daangn_real",
           resale_price_ratio: Number($("#setResaleRatio").value) / 100,
           shipping_cost: Number($("#setShippingCost").value || 0),
           platform_fee_rate: Number($("#setFeeRate").value || 0) / 100,
@@ -1835,6 +2053,10 @@
     });
     $("#chkOnlySale").addEventListener("change", (e) => {
       state.onlyOnSale = e.target.checked;
+      loadDeals();
+    });
+    $("#chkHideProhibited").addEventListener("change", (e) => {
+      state.hideProhibited = e.target.checked;
       loadDeals();
     });
 
