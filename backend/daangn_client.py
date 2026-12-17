@@ -275,6 +275,61 @@ def _tokenize(text: str) -> set[str]:
     return {t for t in re.split(r"\s+", text) if len(t) >= 2 or t.isdigit()}
 
 
+BEDDING_SIZE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("super_single", r"슈퍼\s*싱글|\bss\b"),
+    ("single", r"(?<!슈퍼)(?<!슈퍼 )싱글|\bsingle\b"),
+    ("queen", r"퀸|\bqueen\b"),
+    ("king", r"킹|\bking\b"),
+)
+
+APPAREL_TYPE_GROUPS: dict[str, tuple[str, ...]] = {
+    "bottom": ("바지", "팬츠", "조거", "레깅스", "슬랙스", "청바지", "반바지", "치마", "스커트"),
+    "top_outer": ("자켓", "재킷", "집업", "후드", "맨투맨", "니트", "티셔츠", "셔츠", "블라우스", "점퍼", "코트", "조끼", "가디건"),
+    "underwear": ("팬티", "드로즈", "브라", "내의", "양말", "파자마", "잠옷"),
+    "footwear": ("운동화", "워킹화", "러닝화", "신발", "슈즈", "부츠", "슬리퍼"),
+}
+
+SINGLE_UNIT_HINTS: tuple[str, ...] = (
+    "낱개",
+    "단품",
+    "1개만",
+    "한개만",
+    "1개 판매",
+    "1개판매",
+    "1개 가격",
+    "1개가격",
+    "개당",
+    "1병",
+    "1통",
+    "1팩만",
+)
+
+
+def _extract_bedding_sizes(text: str) -> set[str]:
+    low = text.lower()
+    found: set[str] = set()
+    # 슈퍼싱글이 있으면 싱글 오탐 제거
+    if re.search(BEDDING_SIZE_PATTERNS[0][1], low):
+        found.add("super_single")
+        low = re.sub(BEDDING_SIZE_PATTERNS[0][1], " ", low)
+    for tag, pat in BEDDING_SIZE_PATTERNS[1:]:
+        if re.search(pat, low):
+            found.add(tag)
+    return found
+
+
+def _extract_apparel_groups(text: str) -> set[str]:
+    low = text.lower()
+    return {grp for grp, kws in APPAREL_TYPE_GROUPS.items() if any(kw in low for kw in kws)}
+
+
+def _extract_box_bundle_count(text: str) -> int:
+    """'6박스', '2장묶음', '3통' 등 명시적 묶음 배수 추출."""
+    matches = re.findall(r"(\d+)\s*(?:박스|box|장\s*묶음|개\s*묶음|묶음)", text.lower())
+    nums = [int(m) for m in matches if m.isdigit() and 1 <= int(m) <= 20]
+    return max(nums) if nums else 0
+
+
 def _score_daangn_article(
     costco_name: str,
     costco_brand: str,
@@ -282,7 +337,7 @@ def _score_daangn_article(
     article: dict[str, Any],
     require_unopened: bool = True,
 ) -> tuple[float, bool, str]:
-    """당근 매물이 코스트코 상품과 동일 규격의 '미개봉 새상품'인지 판별 (점수, 새상품여부, 상태코드)."""
+    """당근 매물이 코스트코 상품과 동일 규격·옵션의 '미개봉 새상품'인지 엄격 판별."""
     title = str(article.get("title") or "")
     content = str(article.get("content") or "")
     price = int(article.get("price") or 0)
@@ -304,6 +359,30 @@ def _score_daangn_article(
     if require_unopened and not is_unopened:
         return 0.0, False, "excluded_unverified_used"
 
+    # 1) 침구 사이즈 불일치 즉시 차단 (싱글 vs 퀸/킹 오매칭 방지)
+    sizes_c = _extract_bedding_sizes(costco_name)
+    sizes_d = _extract_bedding_sizes(title)
+    if sizes_c and sizes_d and sizes_c.isdisjoint(sizes_d):
+        return 0.0, is_unopened, "excluded_size_mismatch"
+
+    # 2) 의류·잡화 품목 불일치 즉시 차단 (팬츠/바지 vs 후드집업/자켓 오매칭 방지)
+    types_c = _extract_apparel_groups(costco_name)
+    types_d = _extract_apparel_groups(title)
+    if types_c and types_d and types_c.isdisjoint(types_d):
+        return 0.0, is_unopened, "excluded_type_mismatch"
+
+    # 3) 박스/묶음 배수 불일치 및 멀티팩의 낱개 판매 즉시 차단
+    sig_c = extract_quantity_signature(costco_name)
+    sig_d = extract_quantity_signature(f"{title} {content[:120]}")
+    box_c = _extract_box_bundle_count(costco_name)
+    box_d = _extract_box_bundle_count(title)
+    if box_d >= 2 and (box_c == 0 or _compare_ratio(float(max(1, box_c)), float(box_d)) > 1.3):
+        return 0.0, is_unopened, "excluded_bundle_mismatch"
+
+    is_costco_multipack = sig_c.pack_mult >= 2 or (sig_c.count is not None and sig_c.count >= 2)
+    if is_costco_multipack and any(h in combined_lower for h in SINGLE_UNIT_HINTS):
+        return 0.0, is_unopened, "excluded_single_unit"
+
     norm_c = normalize_title(costco_name)
     norm_d = normalize_title(title)
     tok_c = _tokenize(norm_c)
@@ -316,7 +395,7 @@ def _score_daangn_article(
     jaccard = len(overlap) / max(1, len(tok_c | tok_d))
     seq_ratio = SequenceMatcher(None, norm_c, norm_d).ratio()
 
-    if len(overlap) == 0 or (len(tok_c) >= 3 and recall < 0.25):
+    if len(overlap) == 0 or (len(tok_c) >= 3 and recall < 0.30):
         return 0.0, is_unopened, "low_overlap"
 
     score = (recall * 48.0) + (jaccard * 20.0) + (seq_ratio * 15.0)
@@ -324,13 +403,13 @@ def _score_daangn_article(
     brand_lower = (costco_brand or "").lower().strip()
     if brand_lower:
         if brand_lower in combined_lower:
-            score += 12.0
+            score += 14.0
         else:
-            score -= 12.0
+            # 브랜드가 다르면 강력 감점 (타 브랜드 웍팬/의류 오매칭 차단)
+            score -= 28.0
 
-    # 규격/용량/개수 정밀 비교 (예: 오쏘몰 30개입 vs 7개입 완벽 구분!)
-    sig_c = extract_quantity_signature(costco_name)
-    sig_d = extract_quantity_signature(f"{title} {content[:120]}")
+    # 4) 규격/용량/개수 정밀 비교 — 35% 초과 불일치는 즉시 차단! (50ml x 2 vs 50ml, 30정 vs 7정, 2개 vs 1개)
+    spec_matched = False
     for va, vb in (
         (sig_c.volume_ml, sig_d.volume_ml),
         (sig_c.weight_g, sig_d.weight_g),
@@ -338,12 +417,18 @@ def _score_daangn_article(
     ):
         ratio = _compare_ratio(va, vb)
         if ratio is not None:
+            spec_matched = True
             if ratio <= 1.15:
                 score += 16.0
             elif ratio <= 1.35:
                 score += 4.0
             else:
-                score -= 42.0
+                return 0.0, is_unopened, "excluded_qty_mismatch"
+
+    if not spec_matched and sig_c.pack_mult != sig_d.pack_mult:
+        p_mult_ratio = _compare_ratio(float(sig_c.pack_mult), float(sig_d.pack_mult))
+        if p_mult_ratio and p_mult_ratio > 1.3:
+            return 0.0, is_unopened, "excluded_pack_mismatch"
 
     if is_unopened:
         score += 8.0
@@ -400,7 +485,7 @@ def match_daangn_market_prices(
     costco_price: int,
     articles: list[dict[str, Any]],
     search_url: str = "",
-    min_confidence: float = 52.0,
+    min_confidence: float = 62.0,
     require_unopened: bool = True,
 ) -> dict[str, Any]:
     """당근 매물 중 중고/개봉 매물을 전면 제외하고, 동일 규격 '미개봉 새상품' 시세 및 당근 거래량 지표 산출."""

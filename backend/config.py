@@ -19,6 +19,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "hide_prohibited_legal": False,  # True면 법령위반(의약품·주류 등) 판매금지 품목 숨김
     "exclude_health_supplements": False,  # True면 건강기능식품(영양제·비타민 등) 탐색 목록에서 제외
     "only_verified_store": True,  # True면 실제 확인된 오프라인 매장가격 상품만 표시 (매장추정 미사용)
+    "only_daangn_verified": True,  # True면 실제 당근 미개봉 거래금액이 확인된 상품만 기본 표시
     "min_liquidity_score": 40,  # 저거래 상품 숨김 기본 기준 점수 (0~100)
     "auto_update_enabled": True,
     "auto_update_interval_min": 60,  # 60분마다 코스트코+네이버 자동 갱신

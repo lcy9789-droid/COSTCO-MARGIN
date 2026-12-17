@@ -186,19 +186,12 @@ def _evaluate_one_item(
     if not rec["image_url"] and rec["naver_matched_image"]:
         rec["image_url"] = rec["naver_matched_image"]
 
-    # 실제 확인된 오프라인 매장가 기준으로 당근 파싱 대상 판별 (매장추정 미사용)
-    eff_store_price = (
-        int(rec["costco_offline_price"])
-        if rec.get("costco_offline_price")
-        else int(rec["costco_price"])
-    )
-    should_daangn = rec["naver_lowest_price"] > eff_store_price
-
+    # 통과한 실제 매장가 상품 전체에 대해 당근 실거래가·거래량 직접 파싱
     daangn_res = daangn.match_product(
         costco_name=rec["name"],
         costco_brand=rec["brand"],
-        costco_price=rec["costco_price"],
-        allow_live=should_daangn,
+        costco_price=int(rec["costco_offline_price"] or rec["costco_price"]),
+        allow_live=True,
     )
     rec["daangn_listing_count"] = daangn_res["daangn_listing_count"]
     rec["daangn_excluded_used_count"] = daangn_res.get("daangn_excluded_used_count", 0)

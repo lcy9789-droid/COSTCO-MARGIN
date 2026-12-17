@@ -305,6 +305,98 @@ class TestMatcherAndMargin(unittest.TestCase):
         self.assertEqual(m_real["expected_sale_price"], 23000)
         self.assertLess(m_real["net_profit"], 0)
 
+        # 당근 최저가 <= 매장가 < 당근 중간가 함정 차단 (예: 호텔그랜드 싱글 매장 94,990 vs 당근최저 80,000 / 중간 129,000)
+        m_trap = calculate_margin(
+            costco_online_price=99990,
+            costco_offline_price=94990,
+            naver_lowest_price=112140,
+            daangn_min_price=80000,
+            daangn_median_price=129000,
+            daangn_listing_count=10,
+            settings={"pricing_basis": "daangn_real", "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertEqual(m_trap["expected_sale_price"], 80000)
+        self.assertLess(m_trap["net_profit"], 0)
+
+        # 반올림 엣지케이스: 당근최저 == 매장가(25,990원)일 때 26,000원으로 올려 플러스 마진 오탐 금지
+        m_eq = calculate_margin(
+            costco_online_price=25990,
+            costco_offline_price=25990,
+            naver_lowest_price=33000,
+            daangn_min_price=25990,
+            daangn_median_price=32000,
+            daangn_listing_count=3,
+            settings={"pricing_basis": "daangn_real", "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertLessEqual(m_eq["net_profit"], 0)
+
+        # 매물 1~3건은 당근 최저가 기준, 4건 이상은 하위 25%(Q25) 기준 적용 검증
+        m_few = calculate_margin(
+            costco_online_price=20000,
+            costco_offline_price=20000,
+            naver_lowest_price=35000,
+            daangn_min_price=26000,
+            daangn_median_price=34000,
+            daangn_listing_count=2,
+            settings={"pricing_basis": "daangn_real", "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertEqual(m_few["expected_sale_price"], 26000)
+
+        m_many = calculate_margin(
+            costco_online_price=20000,
+            costco_offline_price=20000,
+            naver_lowest_price=35000,
+            daangn_min_price=26000,
+            daangn_median_price=34000,
+            daangn_listing_count=6,
+            settings={"pricing_basis": "daangn_real", "shipping_cost": 0, "platform_fee_rate": 0.0},
+        )
+        self.assertEqual(m_many["expected_sale_price"], 28000)
+
+        # 당근 오매칭 엄격 차단 (침구 사이즈, 의류 품목, 박스 묶음, 낱개 판매, 타 브랜드)
+        bad_size = match_daangn_market_prices(
+            "호텔그랜드 화이트 다운 이불- 싱글",
+            "호텔그랜드",
+            94990,
+            [{"id": "q1", "title": "호텔그랜드 화이트 다운 이불 퀸 새상품", "price": 150000, "content": "미개봉"}],
+        )
+        self.assertFalse(bad_size["found"])
+
+        bad_type = match_daangn_market_prices(
+            "코데즈컴바인 여성 와이드 팬츠",
+            "코데즈컴바인",
+            17990,
+            [{"id": "t1", "title": "코데즈컴바인 여성 코듀로이 후드 집업 새상품", "price": 23000, "content": "미개봉"}],
+        )
+        self.assertFalse(bad_type["found"])
+
+        bad_bundle = match_daangn_market_prices(
+            "그레인온 카무트 브랜드밀 효소 3g x 60포",
+            "그레인온",
+            21590,
+            [{"id": "b1", "title": "그레인온 카무트 브랜드밀 효소 6박스 미개봉 새상품", "price": 53800, "content": "미개봉"}],
+        )
+        self.assertFalse(bad_bundle["found"])
+
+        bad_single = match_daangn_market_prices(
+            "헤라 선메이트 프로텍터 50ml x 2",
+            "헤라",
+            31990,
+            [{"id": "s1", "title": "헤라 선메이트 프로텍터 50ml 1개 단품 미개봉 새상품", "price": 24000, "content": "미개봉"}],
+        )
+        self.assertFalse(bad_single["found"])
+
+        bad_brand = match_daangn_market_prices(
+            "에델코첸 통5중 웍팬 28CM",
+            "에델코첸",
+            23990,
+            [{"id": "br1", "title": "쿠치나레 써렉스 통5중 웍팬 28cm 새상품", "price": 30000, "content": "미개봉"}],
+        )
+        self.assertFalse(bad_brand["found"])
+
+        # 미개봉 매물 0건이면 당근 거래점수 상한 35점 제한
+        self.assertLessEqual(compute_daangn_demand_score(total_listings=40, recent_14d_count=30, new_listing_count=0), 35)
+
         m_naver = calculate_margin(
             costco_online_price=24990,
             naver_lowest_price=33760,
@@ -507,16 +599,19 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertGreaterEqual(liq_items[0]["liquidity_score"], liq_items[-1]["liquidity_score"])
 
         # 2-b) 실제 매장가 전용 필터, 저거래 숨김 필터, 당근거래×마진율 복합 정렬 검증
-        self.assertGreaterEqual(len(items), 3)
-        p_high_both = items[0]["id"]
-        p_low_margin = items[1]["id"]
-        p_zero_daangn = items[2]["id"]
-        # p_high_both: 실제 매장가 있음, 당근 90점, 마진율 25%, 종합 75점
+        self.assertGreaterEqual(len(items), 4)
+        p_high_both = items[1]["id"]
+        p_low_margin = items[2]["id"]
+        p_zero_daangn = items[3]["id"]
+        # p_high_both: 실제 매장가 + 당근 실매물 있음, 당근 90점, 마진율 25%, 종합 75점
         self.ctx.db.update_product_fields(
             p_high_both,
             {
                 "costco_offline_price": 25000,
                 "offline_price_source": "weeklycoco_store",
+                "daangn_listing_count": 3,
+                "daangn_min_price": 31500,
+                "daangn_median_price": 33000,
                 "daangn_demand_score": 90,
                 "liquidity_score": 75,
                 "net_margin_rate": 25.0,
@@ -568,6 +663,15 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertIn(p_high_both, minliq_ids)
         self.assertIn(p_low_margin, minliq_ids)
         self.assertNotIn(p_zero_daangn, minliq_ids)
+
+        # 당근 실거래 확인 전용 필터 (only_daangn_verified=1)
+        r_donly = requests.get(
+            f"{self.base_url}/api/products?filter_status=allowed&only_verified_store=1&only_daangn_verified=1",
+            timeout=5,
+        )
+        donly_ids = [it["id"] for it in r_donly.json()["items"]]
+        self.assertIn(p_high_both, donly_ids)
+        self.assertNotIn(p_zero_daangn, donly_ids)
 
         # 매장추정 미사용 확인 (costco_offline_discount_pct 설정해도 임의 할인 추정 안 함)
         m_no_est = calculate_margin(

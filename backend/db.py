@@ -502,6 +502,7 @@ class Database:
         min_profit: int | None = None,
         min_liquidity: int | None = None,
         only_verified_store: bool = False,
+        only_daangn_verified: bool = False,
         hide_prohibited: bool = False,
         exclude_hff: bool = False,
         sort: str = "profit_desc",
@@ -516,6 +517,9 @@ class Database:
 
         if only_verified_store and filter_status != "excluded":
             clauses.append("costco_offline_price IS NOT NULL AND costco_offline_price > 0")
+
+        if only_daangn_verified and filter_status != "excluded":
+            clauses.append("COALESCE(daangn_listing_count, 0) > 0 AND COALESCE(daangn_min_price, 0) > 0")
 
         if hide_prohibited:
             clauses.append("COALESCE(legal_warning_level, 'NONE') != 'PROHIBITED'")
@@ -665,8 +669,14 @@ class Database:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()
             return int(row["cnt"]) if row else 0
 
-    def get_summary_stats(self, only_verified_store: bool = False) -> dict[str, Any]:
+    def get_summary_stats(
+        self,
+        only_verified_store: bool = False,
+        only_daangn_verified: bool = False,
+    ) -> dict[str, Any]:
         store_clause = " AND costco_offline_price IS NOT NULL AND costco_offline_price > 0" if only_verified_store else ""
+        if only_daangn_verified:
+            store_clause += " AND COALESCE(daangn_listing_count, 0) > 0 AND COALESCE(daangn_min_price, 0) > 0"
         with self._lock, self._connect() as conn:
             total = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
             allowed = conn.execute(

@@ -12,6 +12,7 @@
     minProfit: "1",
     minLiquidity: "40",
     onlyVerifiedStore: true,
+    onlyDaangnVerified: true,
     onlyOnSale: false,
     hideProhibited: false,
     excludeHff: false,
@@ -212,7 +213,7 @@
 
   // ---------- Hybrid API (Live Backend OR GitHub Pages Static Mode) ----------
   const STATIC_LS = {
-    settings: "cmh_settings_v3",
+    settings: "cmh_settings_v4",
     overrides: "cmh_overrides_v1",
     customProducts: "cmh_custom_products_v1",
     ledger: "cmh_ledger_v1",
@@ -250,6 +251,7 @@
       hide_prohibited_legal: false,
       exclude_health_supplements: false,
       only_verified_store: true,
+      only_daangn_verified: true,
       min_liquidity_score: 40,
       auto_update_enabled: true,
       auto_update_interval_min: 60,
@@ -334,7 +336,8 @@
       effCostco = Number(p.costco_offline_price);
     }
     const naverLow = Number(p.naver_lowest_price || 0);
-    const daangnMed = Number(p.daangn_median_price || 0);
+    const daangnMin = Number(p.daangn_min_price || p.daangn_median_price || 0);
+    const daangnMed = Number(p.daangn_median_price || daangnMin || 0);
     const daangnCnt = Number(p.daangn_listing_count || 0);
     const hasDaangn = daangnMed > 0 && daangnCnt > 0;
     const basis = s.pricing_basis || "daangn_real";
@@ -357,8 +360,15 @@
     let expected = 0;
     let salePriceSource = "naver_ratio";
     if (basis === "daangn_real" && hasDaangn) {
-      const targetRaw = naverLow > 0 ? Math.min(daangnMed, naverLow) : daangnMed;
+      let targetRaw = daangnMin;
+      if (daangnMin <= effCostco) {
+        targetRaw = daangnMin;
+      } else if (daangnCnt >= 4 && daangnMed > daangnMin) {
+        targetRaw = Math.round(daangnMin * 0.75 + daangnMed * 0.25);
+      }
+      if (naverLow > 0) targetRaw = Math.min(targetRaw, naverLow);
       expected = roundMarketPrice(targetRaw);
+      if (daangnMin <= effCostco) expected = Math.min(expected, daangnMin);
       salePriceSource = "daangn_real";
     } else {
       expected = roundMarketPrice(naverLow * ratio);
@@ -519,9 +529,13 @@
 
     if (pathname === "/api/summary") {
       const onlyVerified = qs.get("only_verified_store") === "1";
+      const onlyDaangn = qs.get("only_daangn_verified") === "1";
       const all = staticRuntime.products;
       const allowed = all.filter(
-        (p) => p.filter_status === "allowed" && (!onlyVerified || Number(p.costco_offline_price || 0) > 0)
+        (p) =>
+          p.filter_status === "allowed" &&
+          (!onlyVerified || Number(p.costco_offline_price || 0) > 0) &&
+          (!onlyDaangn || (Number(p.daangn_listing_count || 0) > 0 && Number(p.daangn_min_price || 0) > 0))
       );
       const profitable = allowed.filter((p) => p.net_profit > 0);
       const excl = all.filter((p) => p.filter_status === "excluded");
@@ -542,6 +556,7 @@
         pricing_basis: s.pricing_basis || "daangn_real",
         costco_offline_discount_pct: 0,
         only_verified_store: true,
+        only_daangn_verified: s.only_daangn_verified !== false,
         min_liquidity_score: Number(s.min_liquidity_score ?? 40),
         exclude_health_supplements: Boolean(s.exclude_health_supplements),
         resale_price_ratio: s.resale_price_ratio,
@@ -582,6 +597,7 @@
       const onlySale = qs.get("only_on_sale") === "1";
       const onlyWatch = qs.get("only_watched") === "1";
       const onlyVerified = qs.get("only_verified_store") === "1";
+      const onlyDaangn = qs.get("only_daangn_verified") === "1";
       const hideProhibited = qs.get("hide_prohibited") === "1";
       const excludeHff = qs.get("exclude_hff") === "1";
       const minP = qs.get("min_profit");
@@ -593,6 +609,9 @@
       if (fStatus === "allowed" || fStatus === "excluded") list = list.filter((p) => p.filter_status === fStatus);
       if (onlyVerified && fStatus !== "excluded") {
         list = list.filter((p) => Number(p.costco_offline_price || 0) > 0);
+      }
+      if (onlyDaangn && fStatus !== "excluded") {
+        list = list.filter((p) => Number(p.daangn_listing_count || 0) > 0 && Number(p.daangn_min_price || 0) > 0);
       }
       if (hideProhibited) list = list.filter((p) => p.legal_warning_level !== "PROHIBITED");
       if (excludeHff) {
@@ -1187,7 +1206,9 @@
 
   // ---------- Summary & Header ----------
   async function loadSummary() {
-    const data = await api("/api/summary?only_verified_store=1");
+    const sumQs = new URLSearchParams({ only_verified_store: "1" });
+    if (state.onlyDaangnVerified) sumQs.set("only_daangn_verified", "1");
+    const data = await api(`/api/summary?${sumQs.toString()}`);
     state.summary = data;
     const stats = data.stats;
 
@@ -1245,10 +1266,16 @@
     $("#statExcludedBreakdown").textContent = `신선 ${stats.excluded_perishable} · 부피 ${stats.excluded_bulky}`;
     $("#watchedTabCount").textContent = String(stats.watched_count || 0);
 
-    // 건기식 제외 및 저거래 숨김 설정 동기화
+    // 건기식 제외, 당근실거래 전용 및 저거래 숨김 설정 동기화
     state.excludeHff = Boolean(data.exclude_health_supplements);
     if ($("#chkExcludeHff")) {
       $("#chkExcludeHff").checked = state.excludeHff;
+    }
+    if (data.only_daangn_verified !== undefined && data.only_daangn_verified !== null) {
+      state.onlyDaangnVerified = Boolean(data.only_daangn_verified);
+      if ($("#chkOnlyDaangn")) {
+        $("#chkOnlyDaangn").checked = state.onlyDaangnVerified;
+      }
     }
     if (data.min_liquidity_score !== undefined && data.min_liquidity_score !== null) {
       const mlVal = Number(data.min_liquidity_score) > 0 ? String(Number(data.min_liquidity_score)) : "";
@@ -1308,6 +1335,9 @@
     if (state.minLiquidity) {
       params.set("min_liquidity", state.minLiquidity);
     }
+    if (state.onlyDaangnVerified) {
+      params.set("only_daangn_verified", "1");
+    }
     if (state.onlyOnSale) {
       params.set("only_on_sale", "1");
     }
@@ -1320,13 +1350,14 @@
 
     const res = await api(`/api/products?${params.toString()}`);
     state.deals = res.items || [];
-    const labelPrefix = state.minProfit === "1" ? "실제 매장가 꿀매" : state.minProfit ? `${won(state.minProfit)} 이상 실제매장가` : "실제 매장가 상품";
+    const scopeTxt = state.onlyDaangnVerified ? "당근실거래·실제매장가" : "실제매장가";
+    const labelPrefix = state.minProfit === "1" ? `${scopeTxt} 꿀매` : state.minProfit ? `${won(state.minProfit)} 이상 ${scopeTxt}` : `${scopeTxt} 상품`;
     const liqSuffix = state.minLiquidity ? ` (거래 ${state.minLiquidity}점↑)` : "";
     $("#dealsCountLabel").textContent = `${labelPrefix} ${state.deals.length}건${liqSuffix}`;
     renderDealsList(
       $("#dealsList"),
       state.deals,
-      "현재 조건에 맞는 실제 매장가 상품이 없습니다. 최소 거래점수나 최소 순이익 조건을 낮춰보세요."
+      "현재 조건에 맞는 안전 마진 상품이 없습니다. [🥕 당근실거래만]이나 최소 거래점수 조건을 조정해 보세요."
     );
   }
 
@@ -1440,14 +1471,19 @@
     const daangnStripHtml = hasDaangn
       ? `<div class="daangn-strip">
            <span>🥕 당근 새상품 ${p.daangn_listing_count}건${usedExclTxt}</span>
-           <span>중간 ${won(p.daangn_median_price)} · 최저 ${won(p.daangn_min_price)}</span>
+           <span>최저 ${won(p.daangn_min_price)} · 중간 ${won(p.daangn_median_price)}</span>
          </div>`
       : `<div class="daangn-strip empty">
            <span>🥕 당근 새상품 매물 없음${usedExclTxt}</span>
            <span>네이버 비율 추정 (${won(p.expected_sale_price)})</span>
          </div>`;
 
-    const basisSub = p.sale_price_source === "daangn_real" ? "🥕 실매물기준" : `수익률 ${Number(p.net_margin_rate || 0).toFixed(1)}%`;
+    const basisSub =
+      p.sale_price_source === "daangn_real"
+        ? Number(p.daangn_listing_count || 0) >= 4
+          ? "🥕 당근하위25%"
+          : "🥕 당근최저기준"
+        : `네이버추정`;
 
     return `
       <article class="deal-card ${cardExtraCls}" data-id="${p.id}">
@@ -1597,13 +1633,13 @@
 
     const legalAlertHtml = buildLegalAlertBoxHtml(p);
     const daangnCompareBarHtml =
-      daangnCnt > 0 && daangnMed > 0
+      daangnCnt > 0 && daangnMin > 0
         ? `<div class="compare-row">
              <div class="compare-head">
-               <span>🥕 당근 실매물 중간가 (${daangnCnt}건 · 최저 ${won(daangnMin)})</span>
-               <span class="accent-text">${won(daangnMed)}</span>
+               <span>🥕 당근 새상품 최저가 (${daangnCnt}건 · 중간 ${won(daangnMed)})</span>
+               <span class="accent-text">${won(daangnMin)}</span>
              </div>
-             <div class="bar-track"><div class="bar-fill daangn" style="width:${Math.min(100, Math.round((daangnMed / maxPrice) * 100))}%"></div></div>
+             <div class="bar-track"><div class="bar-fill daangn" style="width:${Math.min(100, Math.round((daangnMin / maxPrice) * 100))}%"></div></div>
            </div>`
         : "";
 
@@ -2710,6 +2746,17 @@
       state.minProfit = e.target.value;
       loadDeals();
     });
+    $("#chkOnlyDaangn").addEventListener("change", async (e) => {
+      const checked = e.target.checked;
+      state.onlyDaangnVerified = checked;
+      await api("/api/settings", {
+        method: "PUT",
+        body: { only_daangn_verified: checked },
+      });
+      showToast(checked ? "🥕 실제 당근 거래금액 확인 상품만 표시합니다" : "당근 매물 없는 네이버 추정 상품도 함께 표시합니다");
+      await loadSummary();
+      await loadDeals();
+    });
     $("#chkOnlySale").addEventListener("change", (e) => {
       state.onlyOnSale = e.target.checked;
       loadDeals();
@@ -2756,6 +2803,9 @@
       await detectHostingMode();
       const setRes = await api("/api/settings");
       state.settings = setRes.settings;
+      if (state.settings && state.settings.only_daangn_verified !== undefined) {
+        state.onlyDaangnVerified = Boolean(state.settings.only_daangn_verified);
+      }
       await loadSummary();
       await loadDeals();
     } catch (err) {

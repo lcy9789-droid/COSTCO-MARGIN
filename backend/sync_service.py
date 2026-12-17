@@ -244,19 +244,10 @@ class SyncService:
             if not record.get("image_url") and matched.get("matched_image"):
                 record["image_url"] = matched["matched_image"]
 
-            # 당근마켓 실매물 시세 파싱 (실제 확인된 매장가 또는 기준가 대비 네이버 시세가 높은 후보 조회)
+            # 당근마켓 실매물 시세 전수 파싱 (네이버 최저가 유무와 무관하게 실제 당근 거래금액 직접 검증)
             costco_p = int(raw["costco_price"])
             naver_p = int(matched["naver_lowest_price"] or 0)
-            eff_store_p = (
-                int(raw["costco_offline_price"])
-                if raw.get("costco_offline_price")
-                else costco_p
-            )
-            should_fetch_daangn = (
-                allow_live_naver
-                and bool(settings.get("enable_daangn_fetch", True))
-                and (naver_p > eff_store_p)
-            )
+            should_fetch_daangn = allow_live_naver and bool(settings.get("enable_daangn_fetch", True))
             daangn_res = get_daangn_client().match_product(
                 costco_name=raw["name"],
                 costco_brand=raw.get("brand", ""),

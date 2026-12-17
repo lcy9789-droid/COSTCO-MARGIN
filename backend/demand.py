@@ -31,19 +31,25 @@ def compute_daangn_demand_score(
     recent_14d_count: int = 0,
     new_listing_count: int = 0,
 ) -> int:
-    """당근마켓 전체 매물·최근 14일 활성(신규/끌올)·새상품 매물 수를 0~100점 거래 지수로 수치화."""
+    """당근마켓 전체 매물·최근 14일 활성(신규/끌올)·미개봉 새상품 매물 수를 0~100점 거래 지수로 수치화."""
     tot = max(0, int(total_listings or 0))
     rec14 = max(0, int(recent_14d_count or 0))
     new_cnt = max(0, int(new_listing_count or 0))
     if tot == 0 and rec14 == 0 and new_cnt == 0:
         return 0
 
-    # 최근 14일 활성도 45점 (12건 기준 만점) + 전체 매물량 35점 (25건 기준 만점) + 새상품 20점 (4건 기준 만점)
-    recent_part = min(45.0, (rec14 / 12.0) * 45.0)
-    total_part = min(35.0, (tot / 25.0) * 35.0)
-    new_part = min(20.0, (new_cnt / 4.0) * 20.0)
+    # 미개봉 새상품 실매물이 0건이면 중고/일반 매물만 있는 상태이므로 상한 35점으로 제한 (상위권 왜곡 방지)
+    if new_cnt == 0:
+        recent_part = min(20.0, (rec14 / 12.0) * 20.0)
+        total_part = min(15.0, (tot / 25.0) * 15.0)
+        return int(round(max(5.0, min(35.0, recent_part + total_part))))
+
+    # 미개봉 새상품 확인 시: 최근 14일 활성 40점(10건 만점) + 전체 매물 25점(20건 만점) + 새상품 35점(5건 만점)
+    recent_part = min(40.0, (rec14 / 10.0) * 40.0)
+    total_part = min(25.0, (tot / 20.0) * 25.0)
+    new_part = min(35.0, (new_cnt / 5.0) * 35.0)
     score = recent_part + total_part + new_part
-    return int(round(max(5.0, min(100.0, score))))
+    return int(round(max(20.0, min(100.0, score))))
 
 
 def compute_liquidity_metrics(

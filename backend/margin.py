@@ -80,14 +80,24 @@ def calculate_margin(
             "deal_score": 0.0,
         }
 
-    # 예상 판매가 산출: 당근 실매물 기준(2번 모드) 우선, 매물 없으면 네이버 비율 폴백
+    # 예상 판매가 산출: 당근 실거래 최저가·하위25% 기준 우선 (매입가 이하 경쟁매물 존재 시 자동 차단)
     if pricing_basis == "daangn_real" and has_daangn:
-        if naver_lowest_price > 0:
-            # 당근 실매물 중간가와 네이버 최저가 중 보수적인 시세 적용 (네이버보다 비싸게 팔기 어려우므로)
-            target_raw = min(int(daangn_median_price), int(naver_lowest_price))
+        d_min = int(daangn_min_price or daangn_median_price)
+        d_med = int(daangn_median_price or d_min)
+        if d_min <= effective_costco_price:
+            # 당근에 이미 코스트코 매입가 이하의 미개봉 경쟁매물이 존재 → 최저가 그대로 적용해 역마진 숨김
+            target_raw = d_min
+        elif int(daangn_listing_count or 0) >= 4 and d_med > d_min:
+            # 매물 4건 이상이면 하위 25%(Q25) 보수적 시세 적용
+            target_raw = int(round(d_min * 0.75 + d_med * 0.25))
         else:
-            target_raw = int(daangn_median_price)
+            # 매물 1~3건이면 가장 저렴한 경쟁 매물(당근 최저가) 기준
+            target_raw = d_min
+        if naver_lowest_price > 0:
+            target_raw = min(target_raw, int(naver_lowest_price))
         expected_sale_price = round_to_market_price(target_raw)
+        if d_min <= effective_costco_price:
+            expected_sale_price = min(expected_sale_price, d_min)
         sale_price_source = "daangn_real"
     else:
         expected_sale_price = round_to_market_price(naver_lowest_price * resale_ratio)

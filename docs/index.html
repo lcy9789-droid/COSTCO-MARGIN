@@ -115,6 +115,10 @@
               <option value="20000">2만원 이상</option>
               <option value="">손해 포함 전체</option>
             </select>
+            <label class="toggle-chip" title="실제 당근 미개봉 거래금액이 확인된 상품만 표시 (네이버 추정 제외)">
+              <input type="checkbox" id="chkOnlyDaangn" checked />
+              <span>🥕 당근실거래만</span>
+            </label>
             <label class="toggle-chip">
               <input type="checkbox" id="chkOnlySale" />
               <span>할인만</span>
@@ -392,7 +396,7 @@
             <div class="form-group">
               <label for="setPricingBasis">순이익 산정 기준가</label>
               <select id="setPricingBasis" class="select-input full">
-                <option value="daangn_real" selected>🥕 당근 실매물 시세 우선 (매물 없을 시 네이버 비율)</option>
+                <option value="daangn_real" selected>🥕 당근 실거래 최저·하위25% 기준 (매입가 이하 경쟁매물 차단)</option>
                 <option value="naver_ratio">🟢 네이버 최저가 비율(%) 기준</option>
               </select>
               <span class="field-hint">당근에 동일 규격 경쟁 매물이 있으면 당근 실매물 시세를 우선 반영해 보수적으로 마진을 계산합니다.</span>
