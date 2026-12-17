@@ -244,14 +244,13 @@ class SyncService:
             if not record.get("image_url") and matched.get("matched_image"):
                 record["image_url"] = matched["matched_image"]
 
-            # 당근마켓 실매물 시세 파싱 (매장 실매입가/추정가 대비 네이버 시세가 높아 마진 여지가 있는 후보만 조회)
+            # 당근마켓 실매물 시세 파싱 (실제 확인된 매장가 또는 기준가 대비 네이버 시세가 높은 후보 조회)
             costco_p = int(raw["costco_price"])
             naver_p = int(matched["naver_lowest_price"] or 0)
-            off_disc = float(settings.get("costco_offline_discount_pct", 10.0) or 0.0)
             eff_store_p = (
                 int(raw["costco_offline_price"])
                 if raw.get("costco_offline_price")
-                else int(costco_p * (1.0 - off_disc / 100.0))
+                else costco_p
             )
             should_fetch_daangn = (
                 allow_live_naver
@@ -503,7 +502,7 @@ class SyncService:
                                 str(it.get("costco_code", "")).replace("COSTCO-", "") for it in items_to_process
                             }
                             store_extras = off_cli.get_store_only_items(
-                                existing_codes=existing_nums, max_extra=35, store_map=store_map
+                                existing_codes=existing_nums, max_extra=120, store_map=store_map
                             )
                             items_to_process.extend(store_extras)
                             notes.append(
@@ -777,6 +776,7 @@ class SyncService:
                 "costco_regular_price": int(costco_price),
                 "costco_discount": 0,
                 "costco_offline_price": int(costco_price),
+                "offline_price_source": "manual",
                 "is_on_sale": False,
                 "image_url": matched.get("matched_image", ""),
                 "weight_kg": decision.specs.weight_kg,
@@ -849,6 +849,8 @@ class SyncService:
         matched_cnt = 0
 
         for raw in parsed:
+            raw.setdefault("costco_offline_price", int(raw["costco_price"]))
+            raw.setdefault("offline_price_source", "manual")
             for sc in SAMPLE_COSTCO_CATALOG:
                 if raw["name"].lower() in sc["name"].lower() or sc["name"].lower() in raw["name"].lower():
                     raw["sample_naver"] = sc.get("sample_naver")

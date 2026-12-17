@@ -121,7 +121,8 @@ def make_handler(ctx: AppContext):
 
                 if path == "/api/summary" and method == "GET":
                     settings = ctx.db.get_settings()
-                    stats = ctx.db.get_summary_stats()
+                    only_verified_store = qs.get("only_verified_store", ["0"])[0] in ("1", "true", "True")
+                    stats = ctx.db.get_summary_stats(only_verified_store=only_verified_store)
                     fetch_mode = str(settings.get("naver_fetch_mode", "web_direct"))
                     self._send_json(
                         {
@@ -132,7 +133,9 @@ def make_handler(ctx: AppContext):
                             "sync_status": ctx.sync.get_sync_status(),
                             "trade_mode": settings.get("trade_mode", "direct"),
                             "pricing_basis": settings.get("pricing_basis", "daangn_real"),
-                            "costco_offline_discount_pct": float(settings.get("costco_offline_discount_pct", 10.0) or 0.0),
+                            "costco_offline_discount_pct": 0.0,
+                            "only_verified_store": bool(settings.get("only_verified_store", True)),
+                            "min_liquidity_score": int(settings.get("min_liquidity_score", 40) or 0),
                             "hide_prohibited_legal": bool(settings.get("hide_prohibited_legal", False)),
                             "exclude_health_supplements": bool(settings.get("exclude_health_supplements", False)),
                             "resale_price_ratio": settings.get("resale_price_ratio", 0.90),
@@ -153,6 +156,9 @@ def make_handler(ctx: AppContext):
                     grade = qs.get("grade", [""])[0]
                     min_profit_raw = qs.get("min_profit", [""])[0]
                     min_profit = int(min_profit_raw) if min_profit_raw.lstrip("-").isdigit() else None
+                    min_liq_raw = qs.get("min_liquidity", [""])[0]
+                    min_liquidity = int(min_liq_raw) if min_liq_raw.isdigit() else None
+                    only_verified_store = qs.get("only_verified_store", ["0"])[0] in ("1", "true", "True")
                     hide_prohibited = qs.get("hide_prohibited", ["0"])[0] in ("1", "true", "True")
                     exclude_hff = qs.get("exclude_hff", ["0"])[0] in ("1", "true", "True")
                     sort = qs.get("sort", ["profit_desc"])[0]
@@ -166,6 +172,8 @@ def make_handler(ctx: AppContext):
                         only_watched=only_watched,
                         grade=grade,
                         min_profit=min_profit,
+                        min_liquidity=min_liquidity,
+                        only_verified_store=only_verified_store,
                         hide_prohibited=hide_prohibited,
                         exclude_hff=exclude_hff,
                         sort=sort,

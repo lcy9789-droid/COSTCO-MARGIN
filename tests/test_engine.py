@@ -506,6 +506,79 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertIn("daangn_demand_score", liq_items[0])
         self.assertGreaterEqual(liq_items[0]["liquidity_score"], liq_items[-1]["liquidity_score"])
 
+        # 2-b) 실제 매장가 전용 필터, 저거래 숨김 필터, 당근거래×마진율 복합 정렬 검증
+        self.assertGreaterEqual(len(items), 3)
+        p_high_both = items[0]["id"]
+        p_low_margin = items[1]["id"]
+        p_zero_daangn = items[2]["id"]
+        # p_high_both: 실제 매장가 있음, 당근 90점, 마진율 25%, 종합 75점
+        self.ctx.db.update_product_fields(
+            p_high_both,
+            {
+                "costco_offline_price": 25000,
+                "offline_price_source": "weeklycoco_store",
+                "daangn_demand_score": 90,
+                "liquidity_score": 75,
+                "net_margin_rate": 25.0,
+                "net_profit": 6500,
+            },
+        )
+        # p_low_margin: 실제 매장가 있음, 당근 100점이지만 마진율 1%, 종합 80점
+        self.ctx.db.update_product_fields(
+            p_low_margin,
+            {
+                "costco_offline_price": 30000,
+                "offline_price_source": "weeklycoco_store",
+                "daangn_demand_score": 100,
+                "liquidity_score": 80,
+                "net_margin_rate": 1.0,
+                "net_profit": 300,
+            },
+        )
+        # p_zero_daangn: 실제 매장가 있음, 당근 0점, 마진율 30%, 종합 25점 (저거래)
+        self.ctx.db.update_product_fields(
+            p_zero_daangn,
+            {
+                "costco_offline_price": 20000,
+                "offline_price_source": "weeklycoco_store",
+                "daangn_demand_score": 0,
+                "liquidity_score": 25,
+                "net_margin_rate": 30.0,
+                "net_profit": 6000,
+            },
+        )
+        # 실제 매장가만 조회 시 오프라인가 확인된 상품만 반환
+        r_store = requests.get(
+            f"{self.base_url}/api/products?filter_status=allowed&only_verified_store=1&sort=daangn_margin_desc",
+            timeout=5,
+        )
+        store_items = r_store.json()["items"]
+        self.assertTrue(all((it.get("costco_offline_price") or 0) > 0 for it in store_items))
+        store_ids = [it["id"] for it in store_items]
+        # 당근거래×마진율순: (당근90+마진25%) > (당근100+마진1%) > (당근0+마진30%)
+        self.assertLess(store_ids.index(p_high_both), store_ids.index(p_low_margin))
+        self.assertLess(store_ids.index(p_low_margin), store_ids.index(p_zero_daangn))
+
+        # 저거래 숨김 필터 (min_liquidity=50) 시 25점 상품 제외
+        r_minliq = requests.get(
+            f"{self.base_url}/api/products?filter_status=allowed&only_verified_store=1&min_liquidity=50",
+            timeout=5,
+        )
+        minliq_ids = [it["id"] for it in r_minliq.json()["items"]]
+        self.assertIn(p_high_both, minliq_ids)
+        self.assertIn(p_low_margin, minliq_ids)
+        self.assertNotIn(p_zero_daangn, minliq_ids)
+
+        # 매장추정 미사용 확인 (costco_offline_discount_pct 설정해도 임의 할인 추정 안 함)
+        m_no_est = calculate_margin(
+            costco_online_price=50000,
+            naver_lowest_price=60000,
+            costco_offline_price=None,
+            settings={"costco_offline_discount_pct": 10.0, "pricing_basis": "naver_ratio", "resale_price_ratio": 0.90},
+        )
+        self.assertEqual(m_no_est["effective_costco_price"], 50000)
+        self.assertEqual(m_no_est["price_basis"], "online")
+
         # 3) Product detail & offline price patch
         r_det = requests.get(f"{self.base_url}/api/products/{first_id}", timeout=5)
         self.assertEqual(r_det.status_code, 200)

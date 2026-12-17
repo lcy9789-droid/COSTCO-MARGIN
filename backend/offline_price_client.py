@@ -11,6 +11,7 @@ from typing import Any
 import requests
 
 from .costco_sources import infer_brand, infer_category
+from .filters import evaluate_product_eligibility
 
 WEEKLYCOCO_URL = "https://weeklycoco.kr/"
 HEADERS = {
@@ -160,35 +161,50 @@ class OfflinePriceClient:
     def get_store_only_items(
         self,
         existing_codes: set[str],
-        max_extra: int = 40,
+        max_extra: int = 160,
         store_map: dict[str, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        """코스트코 온라인몰에는 없지만 실제 오프라인 매장에서 세일 중인 매장 전용 특가 추출."""
+        """실제 오프라인 매장 가격표가 확인된 상품 중 신선·부피 통과 리셀 가능 품목을 대량 추출."""
         smap = store_map if store_map is not None else self.get_store_price_map()
         extras: list[dict[str, Any]] = []
 
-        # source_type == "store" (최신 제보 매장 가격표) 우선
+        # 실제 매장 제보 가격표(is_verified_store) 우선 수집
         candidates = [
             v
             for code, v in smap.items()
             if code not in existing_codes
-            and v.get("source_type") == "store"
+            and v.get("is_verified_store")
             and v.get("store_price", 0) >= 5000
             and v.get("name")
         ]
-        # 할인율 높은 순 정렬
+        # 최신 매장 제보(source_type == 'store') + 할인율·할인액 높은 순 정렬
         candidates.sort(
             key=lambda x: (
+                1 if x.get("source_type") == "store" else 0,
+                1 if x.get("discount_price", 0) > 0 else 0,
                 (x["discount_price"] / x["original_price"]) if x.get("original_price") else 0.0,
                 x.get("discount_price", 0),
+                x.get("updated_date", ""),
             ),
             reverse=True,
         )
 
-        for v in candidates[:max_extra]:
+        for v in candidates:
+            if len(extras) >= max_extra:
+                break
             code = v["product_code"]
             name = v["name"]
-            desc = f"주간코코 실제 오프라인 매장 가격표 제보"
+            inferred_cat = infer_category(name)
+            dec = evaluate_product_eligibility(
+                name=name,
+                category=inferred_cat,
+                subcategory=v.get("category_raw", ""),
+                storage_type="ambient",
+            )
+            if not dec.allowed:
+                continue
+
+            desc = "주간코코 실제 오프라인 매장 가격표"
             if v.get("discount_price", 0) > 0:
                 desc += f" (-{v['discount_price']:,}원 할인"
                 if v.get("sale_end_date"):
@@ -199,7 +215,7 @@ class OfflinePriceClient:
                     "costco_code": f"COSTCO-{code}",
                     "name": name,
                     "brand": infer_brand(name),
-                    "category": infer_category(name),
+                    "category": inferred_cat,
                     "subcategory": "오프라인매장전용",
                     "storage_type": "ambient",
                     "source_type": "costco_offline_live",

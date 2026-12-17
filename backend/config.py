@@ -18,6 +18,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "pricing_basis": "daangn_real",  # "daangn_real" (당근 실매물 시세 우선) | "naver_ratio" (네이버 비율 추정)
     "hide_prohibited_legal": False,  # True면 법령위반(의약품·주류 등) 판매금지 품목 숨김
     "exclude_health_supplements": False,  # True면 건강기능식품(영양제·비타민 등) 탐색 목록에서 제외
+    "only_verified_store": True,  # True면 실제 확인된 오프라인 매장가격 상품만 표시 (매장추정 미사용)
+    "min_liquidity_score": 40,  # 저거래 상품 숨김 기본 기준 점수 (0~100)
     "auto_update_enabled": True,
     "auto_update_interval_min": 60,  # 60분마다 코스트코+네이버 자동 갱신
     "costco_fetch_count": 260,  # 1회 동기화 시 수집할 코스트코 할인·인기 상품 수
@@ -26,9 +28,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "naver_client_id": os.environ.get("NAVER_CLIENT_ID", ""),
     "naver_client_secret": os.environ.get("NAVER_CLIENT_SECRET", ""),
     "use_live_naver_api": False,
-    # 코스트코 수집 설정
+    # 코스트코 수집 설정 (매장추정 미사용: 실제 확인된 오프라인 매장가만 사용)
     "enable_costco_live_fetch": True,
-    "costco_offline_discount_pct": 10.0,  # 온라인 배송비포함가 대비 오프라인 매장 추정할인율 (기본 10%)
+    "costco_offline_discount_pct": 0.0,
     # C2C (당근 직거래 기본) 마진 계산 설정
     "trade_mode": "direct",  # "direct" (당근 직거래) | "parcel" (택배 거래)
     "resale_price_ratio": 0.90,  # 네이버 최저가 대비 예상 판매가 비율 (90%)

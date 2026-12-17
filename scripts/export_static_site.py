@@ -186,12 +186,11 @@ def _evaluate_one_item(
     if not rec["image_url"] and rec["naver_matched_image"]:
         rec["image_url"] = rec["naver_matched_image"]
 
-    # 실제 매장 제보가가 있으면 그 가격 기준, 없으면 매장 추정가 기준으로 당근 파싱 대상 판별
-    off_disc = float(settings.get("costco_offline_discount_pct", 10.0) or 0.0)
+    # 실제 확인된 오프라인 매장가 기준으로 당근 파싱 대상 판별 (매장추정 미사용)
     eff_store_price = (
         int(rec["costco_offline_price"])
         if rec.get("costco_offline_price")
-        else int(rec["costco_price"] * (1.0 - off_disc / 100.0))
+        else int(rec["costco_price"])
     )
     should_daangn = rec["naver_lowest_price"] > eff_store_price
 
@@ -261,13 +260,34 @@ def build_live_snapshot(max_items: int = 260, workers: int = 6) -> dict[str, Any
         off_cli = get_offline_price_client()
         store_map = off_cli.get_store_price_map(force_refresh=True)
         if store_map:
-            raw_items = [enrich_item_with_offline_price(it, store_map) for it in raw_items]
-            matched_off = sum(1 for it in raw_items if it.get("offline_price_source") == "weeklycoco_store")
-            existing_nums = {str(it.get("costco_code", "")).replace("COSTCO-", "") for it in raw_items}
-            extras = off_cli.get_store_only_items(existing_codes=existing_nums, max_extra=40, store_map=store_map)
-            raw_items.extend(extras)
-            source_note += f" + 주간코코 실제매장가 {matched_off}건 매칭 · 매장전용 특가 {len(extras)}건 추가"
-            print(f"🏷️ 주간코코 오프라인 매장 가격표 {len(store_map)}개 로드 → {matched_off}건 매칭 + 매장전용 {len(extras)}건 추가")
+            enriched_online = [enrich_item_with_offline_price(it, store_map) for it in raw_items]
+            # 실제 매장가 매칭된 항목 + 자동제외 검수용 신선/부피 항목 유지 (매장추정 미사용)
+            verified_online = [it for it in enriched_online if it.get("costco_offline_price")]
+            excluded_audit = [
+                it
+                for it in enriched_online
+                if not it.get("costco_offline_price")
+                and not evaluate_product_eligibility(
+                    name=it["name"],
+                    category=it.get("category", ""),
+                    subcategory=it.get("subcategory", ""),
+                    storage_type=it.get("storage_type", "ambient"),
+                    weight_kg=it.get("weight_kg"),
+                    dimension_sum_cm=it.get("dimension_sum_cm"),
+                    description=it.get("description", ""),
+                    costco_url=it.get("costco_url", ""),
+                    is_tire=bool(it.get("is_tire", False)),
+                    settings=settings,
+                ).allowed
+            ]
+            existing_nums = {str(it.get("costco_code", "")).replace("COSTCO-", "") for it in verified_online}
+            extras = off_cli.get_store_only_items(existing_codes=existing_nums, max_extra=180, store_map=store_map)
+            raw_items = verified_online + extras + excluded_audit[:40]
+            source_note += f" + 실제 매장가 확인 {len(verified_online) + len(extras)}건 (온라인매칭 {len(verified_online)} + 매장전용 {len(extras)})"
+            print(
+                f"🏷️ 주간코코 오프라인 매장 가격표 {len(store_map)}개 로드 → "
+                f"온라인매칭 {len(verified_online)}건 + 매장전용 통과 {len(extras)}건 = 실제 매장가 {len(verified_online) + len(extras)}건"
+            )
     else:
         prev_items = load_existing_snapshot_products()
         if prev_items:

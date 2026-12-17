@@ -1,4 +1,4 @@
-const CACHE_NAME = "costco-margin-v10";
+const CACHE_NAME = "costco-margin-v11";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

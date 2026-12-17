@@ -8,8 +8,10 @@
     deals: [],
     selectedCategory: "전체",
     searchQuery: "",
-    sort: "profit_desc",
+    sort: "daangn_margin_desc",
     minProfit: "1",
+    minLiquidity: "40",
+    onlyVerifiedStore: true,
     onlyOnSale: false,
     hideProhibited: false,
     excludeHff: false,
@@ -210,7 +212,7 @@
 
   // ---------- Hybrid API (Live Backend OR GitHub Pages Static Mode) ----------
   const STATIC_LS = {
-    settings: "cmh_settings_v2",
+    settings: "cmh_settings_v3",
     overrides: "cmh_overrides_v1",
     customProducts: "cmh_custom_products_v1",
     ledger: "cmh_ledger_v1",
@@ -247,6 +249,8 @@
       pricing_basis: "daangn_real",
       hide_prohibited_legal: false,
       exclude_health_supplements: false,
+      only_verified_store: true,
+      min_liquidity_score: 40,
       auto_update_enabled: true,
       auto_update_interval_min: 60,
       costco_fetch_count: 260,
@@ -256,7 +260,7 @@
       resale_price_ratio: 0.9,
       shipping_cost: 0,
       platform_fee_rate: 0.0,
-      costco_offline_discount_pct: 10.0,
+      costco_offline_discount_pct: 0.0,
       max_weight_kg_direct: 8.0,
       max_weight_kg_parcel: 5.0,
       custom_exclude_keywords: "",
@@ -324,12 +328,10 @@
   }
 
   function staticEvalMargin(p, s) {
-    const offDisc = Number(s.costco_offline_discount_pct || 0);
+    // 매장추정 미사용: 확인된 실제 오프라인 매장가 최우선
     let effCostco = Number(p.costco_price || 0);
     if (p.costco_offline_price && Number(p.costco_offline_price) > 0) {
       effCostco = Number(p.costco_offline_price);
-    } else if (offDisc > 0 && effCostco > 0) {
-      effCostco = roundMarketPrice(effCostco * (1 - offDisc / 100));
     }
     const naverLow = Number(p.naver_lowest_price || 0);
     const daangnMed = Number(p.daangn_median_price || 0);
@@ -516,8 +518,11 @@
     const s = staticRuntime.settings;
 
     if (pathname === "/api/summary") {
+      const onlyVerified = qs.get("only_verified_store") === "1";
       const all = staticRuntime.products;
-      const allowed = all.filter((p) => p.filter_status === "allowed");
+      const allowed = all.filter(
+        (p) => p.filter_status === "allowed" && (!onlyVerified || Number(p.costco_offline_price || 0) > 0)
+      );
       const profitable = allowed.filter((p) => p.net_profit > 0);
       const excl = all.filter((p) => p.filter_status === "excluded");
       const catCounts = {};
@@ -535,7 +540,9 @@
         static_mode: true,
         trade_mode: s.trade_mode,
         pricing_basis: s.pricing_basis || "daangn_real",
-        costco_offline_discount_pct: Number(s.costco_offline_discount_pct ?? 10),
+        costco_offline_discount_pct: 0,
+        only_verified_store: true,
+        min_liquidity_score: Number(s.min_liquidity_score ?? 40),
         exclude_health_supplements: Boolean(s.exclude_health_supplements),
         resale_price_ratio: s.resale_price_ratio,
         shipping_cost: s.shipping_cost,
@@ -574,14 +581,19 @@
       const q = (qs.get("q") || "").trim().toLowerCase();
       const onlySale = qs.get("only_on_sale") === "1";
       const onlyWatch = qs.get("only_watched") === "1";
+      const onlyVerified = qs.get("only_verified_store") === "1";
       const hideProhibited = qs.get("hide_prohibited") === "1";
       const excludeHff = qs.get("exclude_hff") === "1";
       const minP = qs.get("min_profit");
-      const sort = qs.get("sort") || "profit_desc";
+      const minLiq = qs.get("min_liquidity");
+      const sort = qs.get("sort") || "daangn_margin_desc";
       const limit = Number(qs.get("limit") || 120);
 
       let list = staticRuntime.products.slice();
       if (fStatus === "allowed" || fStatus === "excluded") list = list.filter((p) => p.filter_status === fStatus);
+      if (onlyVerified && fStatus !== "excluded") {
+        list = list.filter((p) => Number(p.costco_offline_price || 0) > 0);
+      }
       if (hideProhibited) list = list.filter((p) => p.legal_warning_level !== "PROHIBITED");
       if (excludeHff) {
         list = list.filter(
@@ -595,15 +607,33 @@
       if (minP !== null && minP !== "" && !Number.isNaN(Number(minP))) {
         list = list.filter((p) => Number(p.net_profit) >= Number(minP));
       }
+      if (minLiq !== null && minLiq !== "" && Number(minLiq) > 0) {
+        list = list.filter((p) => Number(p.liquidity_score || 0) >= Number(minLiq));
+      }
+      const daangnMarginScore = (p) => {
+        const ds = Number(p.daangn_demand_score || 0);
+        const mr = Math.max(0, Math.min(25, Number(p.net_margin_rate || 0))) / 25;
+        return ds * (0.55 + 0.45 * mr);
+      };
+      const effStorePrice = (p) => Number(p.costco_offline_price || p.costco_price || 0);
       const sorters = {
+        daangn_margin_desc: (a, b) =>
+          daangnMarginScore(b) - daangnMarginScore(a) ||
+          Number(b.daangn_demand_score || 0) - Number(a.daangn_demand_score || 0) ||
+          b.net_margin_rate - a.net_margin_rate ||
+          b.net_profit - a.net_profit,
+        daangn_desc: (a, b) =>
+          Number(b.daangn_demand_score || 0) - Number(a.daangn_demand_score || 0) ||
+          b.net_margin_rate - a.net_margin_rate ||
+          b.net_profit - a.net_profit,
         profit_desc: (a, b) => b.net_profit - a.net_profit || b.deal_score - a.deal_score,
         liquidity_desc: (a, b) => Number(b.liquidity_score || 0) - Number(a.liquidity_score || 0) || b.net_profit - a.net_profit,
         margin_desc: (a, b) => b.net_margin_rate - a.net_margin_rate || b.net_profit - a.net_profit,
         score_desc: (a, b) => b.deal_score - a.deal_score || b.net_profit - a.net_profit,
         spread_desc: (a, b) => b.gross_spread - a.gross_spread,
-        price_asc: (a, b) => a.costco_price - b.costco_price,
+        price_asc: (a, b) => effStorePrice(a) - effStorePrice(b),
       };
-      list.sort(sorters[sort] || sorters.profit_desc);
+      list.sort(sorters[sort] || sorters.daangn_margin_desc);
       return { ok: true, count: list.length, items: list.slice(0, limit) };
     }
 
@@ -726,6 +756,7 @@
           category: "매장직접입력",
           costco_price: costcoPrice,
           costco_offline_price: costcoPrice,
+          offline_price_source: "manual",
           costco_regular_price: costcoPrice,
           costco_discount: 0,
           is_on_sale: false,
@@ -809,6 +840,8 @@
           brand: name.split(" ")[0] || "",
           category: "일괄등록",
           costco_price: price,
+          costco_offline_price: price,
+          offline_price_source: "manual",
           costco_regular_price: price,
           costco_discount: 0,
           is_on_sale: false,
@@ -1026,22 +1059,9 @@
 
   // ---------- Summary & Header ----------
   async function loadSummary() {
-    const data = await api("/api/summary");
+    const data = await api("/api/summary?only_verified_store=1");
     state.summary = data;
     const stats = data.stats;
-
-    // Header badges
-    const offPct = Number(data.costco_offline_discount_pct ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
-    const priceBtn = $("#priceBasisToggle");
-    if (priceBtn) {
-      if (offPct > 0) {
-        priceBtn.textContent = `🏪 매장(-${Math.round(offPct)}%)`;
-        priceBtn.className = "pill-btn direct";
-      } else {
-        priceBtn.textContent = "💻 온라인가";
-        priceBtn.className = "pill-btn parcel";
-      }
-    }
 
     const modeBtn = $("#tradeModeToggle");
     if (data.trade_mode === "parcel") {
@@ -1085,7 +1105,8 @@
     const profitableCnt = Number(stats.profitable_count ?? 0);
     const highGrade = (stats.s_grade_count || 0) + (stats.a_grade_count || 0);
     $("#statHighGrade").textContent = `${profitableCnt}건`;
-    $("#statAllowedTotal").textContent = highGrade > 0 ? `S·A급 ${highGrade}건 · 손해 숨김` : `통과 ${stats.allowed_count}건 중 마진(+)`;
+    $("#statAllowedTotal").textContent =
+      highGrade > 0 ? `실제 매장가 · S·A급 ${highGrade}건` : `실제 매장가 ${stats.allowed_count}건 중 마진(+)`;
     $("#statTopProfit").textContent = signedWon(Math.max(0, stats.top_profit || 0));
     const ratioPct = Math.round((data.resale_price_ratio || 0.9) * 100);
     const basisTxt = data.pricing_basis === "naver_ratio" ? `네이버 ${ratioPct}%` : "🥕 당근실매물 우선";
@@ -1096,10 +1117,17 @@
     $("#statExcludedBreakdown").textContent = `신선 ${stats.excluded_perishable} · 부피 ${stats.excluded_bulky}`;
     $("#watchedTabCount").textContent = String(stats.watched_count || 0);
 
-    // 건기식 제외 설정 동기화
+    // 건기식 제외 및 저거래 숨김 설정 동기화
     state.excludeHff = Boolean(data.exclude_health_supplements);
     if ($("#chkExcludeHff")) {
       $("#chkExcludeHff").checked = state.excludeHff;
+    }
+    if (data.min_liquidity_score !== undefined && data.min_liquidity_score !== null) {
+      const mlVal = Number(data.min_liquidity_score) > 0 ? String(Number(data.min_liquidity_score)) : "";
+      state.minLiquidity = mlVal;
+      if ($("#minLiquiditySelect")) {
+        $("#minLiquiditySelect").value = mlVal;
+      }
     }
 
     // Category Chips (플러스 마진 기준 카운트, 건기식 제외 시 해당 칩 숨김)
@@ -1136,6 +1164,7 @@
   async function loadDeals() {
     const params = new URLSearchParams({
       filter_status: "allowed",
+      only_verified_store: "1",
       sort: state.sort,
       limit: "120",
     });
@@ -1147,6 +1176,9 @@
     }
     if (state.minProfit) {
       params.set("min_profit", state.minProfit);
+    }
+    if (state.minLiquidity) {
+      params.set("min_liquidity", state.minLiquidity);
     }
     if (state.onlyOnSale) {
       params.set("only_on_sale", "1");
@@ -1160,12 +1192,13 @@
 
     const res = await api(`/api/products?${params.toString()}`);
     state.deals = res.items || [];
-    const labelPrefix = state.minProfit === "1" ? "플러스 마진 상품" : state.minProfit ? `${won(state.minProfit)} 이상 상품` : "전체 통과 상품";
-    $("#dealsCountLabel").textContent = `${labelPrefix} ${state.deals.length}건`;
+    const labelPrefix = state.minProfit === "1" ? "실제 매장가 꿀매" : state.minProfit ? `${won(state.minProfit)} 이상 실제매장가` : "실제 매장가 상품";
+    const liqSuffix = state.minLiquidity ? ` (거래 ${state.minLiquidity}점↑)` : "";
+    $("#dealsCountLabel").textContent = `${labelPrefix} ${state.deals.length}건${liqSuffix}`;
     renderDealsList(
       $("#dealsList"),
       state.deals,
-      "현재 기준에서 플러스 마진 상품이 없습니다. 상단 [⚡ 지금 자동 갱신]을 누르거나 설정에서 매장 추정할인(%)을 조정해보세요."
+      "현재 조건에 맞는 실제 매장가 상품이 없습니다. 최소 거래점수나 최소 순이익 조건을 낮춰보세요."
     );
   }
 
@@ -1229,36 +1262,30 @@
   }
 
   function buildDealCardHtml(p) {
-    const offDiscPct = Number((state.summary && state.summary.costco_offline_discount_pct) ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
     const hasOfflinePrice = Boolean(p.costco_offline_price && Number(p.costco_offline_price) > 0);
     const isVerifiedStore = hasOfflinePrice && p.offline_price_source === "weeklycoco_store";
     const isManualStore = hasOfflinePrice && !isVerifiedStore;
-    const isOfflineEst = !hasOfflinePrice && offDiscPct > 0;
-    const effectiveCostco = hasOfflinePrice
-      ? Number(p.costco_offline_price)
-      : isOfflineEst
-      ? roundMarketPrice(p.costco_price * (1 - offDiscPct / 100))
-      : p.costco_price;
+    const effectiveCostco = hasOfflinePrice ? Number(p.costco_offline_price) : Number(p.costco_price || 0);
     const costcoLabel = isVerifiedStore
       ? "🏷️ 실제 매장가"
       : isManualStore
-      ? "코스트코 매장"
-      : isOfflineEst
-      ? `매장추정(-${Math.round(offDiscPct)}%)`
-      : "코스트코 온라인";
+      ? "✏️ 입력 매장가"
+      : "코스트코 가격";
     const costcoSub = isVerifiedStore
       ? p.source_type === "costco_offline_live"
-        ? "매장전용 특가"
+        ? p.offline_price_date
+          ? `매장전용 · ${p.offline_price_date}`
+          : "매장전용 특가"
         : p.costco_price > effectiveCostco
         ? `온라인 ${won(p.costco_price)}`
         : p.offline_price_date
-        ? `제보 ${p.offline_price_date}`
+        ? `가격표 ${p.offline_price_date}`
         : "매장 가격표 확인"
-      : isOfflineEst
-      ? `온라인 ${won(p.costco_price)}`
+      : isManualStore
+      ? "매장 현장 입력"
       : p.costco_regular_price > p.costco_price
       ? `정가 ${won(p.costco_regular_price)}`
-      : "현재 판매가";
+      : "확인된 가격";
     const profitCls = p.net_profit > 0 ? "profit-pos" : "profit-neg";
     const saleBadge =
       p.is_on_sale && p.costco_discount > 0
@@ -1364,21 +1391,14 @@
     const defaultRatio = Math.round((summary.resale_price_ratio || 0.9) * 100);
     const shipping = Number(summary.shipping_cost || 0);
     const feeRate = Number(summary.platform_fee_rate || 0);
-    const offDiscPct = Number(summary.costco_offline_discount_pct ?? (state.settings && state.settings.costco_offline_discount_pct) ?? 10);
     const hasOfflineP = Boolean(p.costco_offline_price && Number(p.costco_offline_price) > 0);
     const isVerifiedOff = hasOfflineP && p.offline_price_source === "weeklycoco_store";
-    const effectiveCostco = hasOfflineP
-      ? Number(p.costco_offline_price)
-      : offDiscPct > 0
-      ? roundMarketPrice(p.costco_price * (1 - offDiscPct / 100))
-      : p.costco_price;
+    const effectiveCostco = hasOfflineP ? Number(p.costco_offline_price) : Number(p.costco_price || 0);
     const costcoModalLabel = isVerifiedOff
-      ? `(🏷️ 실제 매장 제보가${p.offline_price_date ? ` · ${p.offline_price_date}` : ""})`
+      ? `(🏷️ 실제 매장 가격표${p.offline_price_date ? ` · ${p.offline_price_date}` : ""})`
       : hasOfflineP
-      ? "(직접입력 매장가)"
-      : offDiscPct > 0
-      ? `(매장추정 -${Math.round(offDiscPct)}% · 온라인 ${won(p.costco_price)})`
-      : "(온라인가)";
+      ? "(✏️ 직접입력 매장가)"
+      : "(코스트코 확인가)";
     const naverLow = p.naver_lowest_price || 0;
     const daangnMed = Number(p.daangn_median_price || 0);
     const daangnMin = Number(p.daangn_min_price || 0);
@@ -2133,7 +2153,9 @@
     $("#resaleRatioLabel").textContent = `${ratioPct}%`;
     $("#setShippingCost").value = String(s.shipping_cost ?? 0);
     $("#setFeeRate").value = String(Number(((s.platform_fee_rate || 0) * 100).toFixed(1)));
-    $("#setOfflineDiscount").value = String(s.costco_offline_discount_pct ?? 0);
+    if ($("#setMinLiquidity")) {
+      $("#setMinLiquidity").value = String(Number(s.min_liquidity_score ?? 40));
+    }
     $("#setMaxWeightDirect").value = String(s.max_weight_kg_direct ?? 8);
     $("#setCustomExclude").value = s.custom_exclude_keywords || "";
     if ($("#setExcludeHff")) {
@@ -2261,7 +2283,8 @@
           resale_price_ratio: Number($("#setResaleRatio").value) / 100,
           shipping_cost: Number($("#setShippingCost").value || 0),
           platform_fee_rate: Number($("#setFeeRate").value || 0) / 100,
-          costco_offline_discount_pct: Number($("#setOfflineDiscount").value || 0),
+          costco_offline_discount_pct: 0,
+          min_liquidity_score: $("#setMinLiquidity") ? Number($("#setMinLiquidity").value || 0) : 40,
           max_weight_kg_direct: Number($("#setMaxWeightDirect").value || 8),
           custom_exclude_keywords: $("#setCustomExclude").value.trim(),
           exclude_health_supplements: $("#setExcludeHff") ? $("#setExcludeHff").checked : false,
@@ -2279,24 +2302,6 @@
   function initEventListeners() {
     $$(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-    });
-
-    // 상단 코스트코 매장가(-10%) ↔ 온라인가 원터치 토글
-    $("#priceBasisToggle").addEventListener("click", async () => {
-      const curPct = Number((state.summary && state.summary.costco_offline_discount_pct) ?? 10);
-      const nextPct = curPct > 0 ? 0 : 10;
-      await api("/api/settings", {
-        method: "PUT",
-        body: { costco_offline_discount_pct: nextPct },
-      });
-      showToast(
-        nextPct > 0
-          ? "🏪 오프라인 매장 추정가(-10%) 기준으로 재계산했습니다"
-          : "💻 코스트코 온라인몰가(배송비포함) 기준으로 재계산했습니다"
-      );
-      await loadSummary();
-      if (state.activeTab === "deals") loadDeals();
-      if (state.activeTab === "settings") loadSettingsForm();
     });
 
     // 상단 거래모드 원터치 토글
@@ -2345,6 +2350,15 @@
     });
     $("#sortSelect").addEventListener("change", (e) => {
       state.sort = e.target.value;
+      loadDeals();
+    });
+    $("#minLiquiditySelect").addEventListener("change", async (e) => {
+      const val = e.target.value;
+      state.minLiquidity = val;
+      await api("/api/settings", {
+        method: "PUT",
+        body: { min_liquidity_score: val ? Number(val) : 0 },
+      });
       loadDeals();
     });
     $("#minProfitSelect").addEventListener("change", (e) => {

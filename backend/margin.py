@@ -28,19 +28,13 @@ def calculate_margin(
     platform_fee_rate_override: float | None = None,
     pricing_basis_override: str | None = None,
 ) -> dict[str, Any]:
-    """코스트코 매입가 vs 네이버 최저가 + 당근 실매물 시세 기반 C2C 실전 순마진 계산."""
+    """코스트코 실제 매입가 vs 네이버 최저가 + 당근 실매물 시세 기반 C2C 실전 순마진 계산 (매장추정 미사용)."""
     cfg = settings or {}
-    offline_discount_pct = float(cfg.get("costco_offline_discount_pct", 0.0) or 0.0)
 
-    # 코스트코 기준가 결정 (직접 입력한 매장가 최우선)
+    # 코스트코 기준가 결정: 확인된 실제 오프라인 매장가 최우선 (임의 추정할인 없음)
     if costco_offline_price and costco_offline_price > 0:
         effective_costco_price = int(costco_offline_price)
-        price_basis = "offline_manual"
-    elif offline_discount_pct > 0 and costco_online_price > 0:
-        effective_costco_price = round_to_market_price(
-            costco_online_price * (1.0 - offline_discount_pct / 100.0)
-        )
-        price_basis = "offline_estimated"
+        price_basis = "offline_verified"
     else:
         effective_costco_price = int(costco_online_price or 0)
         price_basis = "online"

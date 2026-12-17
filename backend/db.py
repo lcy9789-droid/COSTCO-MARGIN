@@ -500,6 +500,8 @@ class Database:
         only_watched: bool = False,
         grade: str = "",
         min_profit: int | None = None,
+        min_liquidity: int | None = None,
+        only_verified_store: bool = False,
         hide_prohibited: bool = False,
         exclude_hff: bool = False,
         sort: str = "profit_desc",
@@ -511,6 +513,9 @@ class Database:
         if filter_status in ("allowed", "excluded"):
             clauses.append("filter_status = ?")
             params.append(filter_status)
+
+        if only_verified_store and filter_status != "excluded":
+            clauses.append("costco_offline_price IS NOT NULL AND costco_offline_price > 0")
 
         if hide_prohibited:
             clauses.append("COALESCE(legal_warning_level, 'NONE') != 'PROHIBITED'")
@@ -541,15 +546,28 @@ class Database:
             clauses.append("net_profit >= ?")
             params.append(int(min_profit))
 
+        if min_liquidity is not None and int(min_liquidity) > 0:
+            clauses.append("COALESCE(liquidity_score, 0) >= ?")
+            params.append(int(min_liquidity))
+
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
+        daangn_margin_expr = (
+            "(COALESCE(daangn_demand_score, 0) * (0.55 + 0.45 * ("
+            "CASE WHEN net_margin_rate <= 0 THEN 0.0 "
+            "WHEN net_margin_rate >= 25.0 THEN 1.0 "
+            "ELSE net_margin_rate / 25.0 END))) DESC, "
+            "COALESCE(daangn_demand_score, 0) DESC, net_margin_rate DESC, net_profit DESC"
+        )
         sort_map = {
+            "daangn_margin_desc": daangn_margin_expr,
+            "daangn_desc": "COALESCE(daangn_demand_score, 0) DESC, net_margin_rate DESC, net_profit DESC",
             "profit_desc": "net_profit DESC, deal_score DESC",
             "margin_desc": "net_margin_rate DESC, net_profit DESC",
             "liquidity_desc": "liquidity_score DESC, net_profit DESC",
             "score_desc": "deal_score DESC, net_profit DESC",
             "spread_desc": "gross_spread DESC, net_profit DESC",
-            "price_asc": "costco_price ASC",
+            "price_asc": "COALESCE(NULLIF(costco_offline_price, 0), costco_price) ASC",
             "updated_desc": "updated_at DESC",
         }
         order_sql = sort_map.get(sort, sort_map["profit_desc"])
@@ -647,12 +665,15 @@ class Database:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()
             return int(row["cnt"]) if row else 0
 
-    def get_summary_stats(self) -> dict[str, Any]:
+    def get_summary_stats(self, only_verified_store: bool = False) -> dict[str, Any]:
+        store_clause = " AND costco_offline_price IS NOT NULL AND costco_offline_price > 0" if only_verified_store else ""
         with self._lock, self._connect() as conn:
             total = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-            allowed = conn.execute("SELECT COUNT(*) FROM products WHERE filter_status='allowed'").fetchone()[0]
+            allowed = conn.execute(
+                f"SELECT COUNT(*) FROM products WHERE filter_status='allowed'{store_clause}"
+            ).fetchone()[0]
             profitable = conn.execute(
-                "SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND net_profit > 0"
+                f"SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND net_profit > 0{store_clause}"
             ).fetchone()[0]
             excluded_perishable = conn.execute(
                 "SELECT COUNT(*) FROM products WHERE filter_status='excluded' AND filter_category='PERISHABLE'"
@@ -664,22 +685,22 @@ class Database:
                 "SELECT COUNT(*) FROM products WHERE filter_status='excluded' AND filter_category NOT IN ('PERISHABLE','BULKY')"
             ).fetchone()[0]
             s_grade = conn.execute(
-                "SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND grade='S'"
+                f"SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND grade='S'{store_clause}"
             ).fetchone()[0]
             a_grade = conn.execute(
-                "SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND grade='A'"
+                f"SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND grade='A'{store_clause}"
             ).fetchone()[0]
             watched = conn.execute("SELECT COUNT(*) FROM products WHERE is_watched=1").fetchone()[0]
             top_profit_row = conn.execute(
-                "SELECT MAX(net_profit) FROM products WHERE filter_status='allowed'"
+                f"SELECT MAX(net_profit) FROM products WHERE filter_status='allowed'{store_clause}"
             ).fetchone()
             top_profit = int(top_profit_row[0] or 0) if top_profit_row else 0
 
             cat_rows = conn.execute(
-                """
+                f"""
                 SELECT category, COUNT(*) AS cnt
                 FROM products
-                WHERE filter_status='allowed' AND net_profit > 0
+                WHERE filter_status='allowed' AND net_profit > 0{store_clause}
                 GROUP BY category
                 ORDER BY cnt DESC
                 """

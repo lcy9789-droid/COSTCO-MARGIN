@@ -26,9 +26,9 @@
           </div>
         </div>
         <div class="header-actions">
-          <button id="priceBasisToggle" class="pill-btn direct" title="코스트코 기준가 전환 (매장 추정가 -10% ↔ 온라인 배송포함가)">
-            🏪 매장(-10%)
-          </button>
+          <span id="verifiedStoreBadge" class="pill-btn direct" title="매장추정 없이 실제 확인된 오프라인 매장가격만 표시합니다">
+            🏷️ 실제 매장가
+          </span>
           <button id="tradeModeToggle" class="pill-btn mode-pill" title="거래 방식 전환 (직거래 ↔ 택배)">
             🥕 직거래
           </button>
@@ -91,12 +91,21 @@
           </div>
           <div class="control-row">
             <select id="sortSelect" class="select-input" aria-label="정렬 기준">
+              <option value="daangn_margin_desc" selected>🥕 당근거래×마진율순</option>
+              <option value="daangn_desc">🥕 당근 거래점수순</option>
+              <option value="liquidity_desc">⚡ 종합 거래량·회전율순</option>
               <option value="profit_desc">순이익 높은순</option>
-              <option value="liquidity_desc">⚡ 거래량·회전율 높은순</option>
               <option value="margin_desc">마진율(%) 높은순</option>
               <option value="score_desc">추천점수 높은순</option>
               <option value="spread_desc">네이버 차익 큰순</option>
-              <option value="price_asc">코스트코 저가순</option>
+              <option value="price_asc">실제 매장가 저가순</option>
+            </select>
+            <select id="minLiquiditySelect" class="select-input" aria-label="최소 거래점수">
+              <option value="40" selected>🔥 거래 40점↑ (저거래 숨김)</option>
+              <option value="60">⚡ 거래 60점↑ (빠른회전)</option>
+              <option value="75">🚀 거래 75점↑ (초인기)</option>
+              <option value="20">거래 20점↑</option>
+              <option value="">저거래 포함 전체</option>
             </select>
             <select id="minProfitSelect" class="select-input" aria-label="최소 순이익">
               <option value="1" selected>💰 플러스 마진만 (&gt;0원)</option>
@@ -411,8 +420,14 @@
 
             <div class="form-row-2">
               <div class="form-group">
-                <label for="setOfflineDiscount">온라인→매장 추정할인 (%)</label>
-                <input type="number" id="setOfflineDiscount" min="0" max="25" step="1" value="10" />
+                <label for="setMinLiquidity">저거래 숨김 기준 (거래점수)</label>
+                <select id="setMinLiquidity" class="select-input full">
+                  <option value="0">숨김 없음 (전체 표시)</option>
+                  <option value="20">20점 미만 숨김</option>
+                  <option value="40" selected>40점 미만 숨김 (추천)</option>
+                  <option value="60">60점 미만 숨김 (빠른회전만)</option>
+                  <option value="75">75점 미만 숨김 (초인기만)</option>
+                </select>
               </div>
               <div class="form-group">
                 <label for="setMaxWeightDirect">직거래 최대 무게 (kg)</label>
