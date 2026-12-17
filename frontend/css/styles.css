@@ -788,6 +788,125 @@ body {
   color: var(--text);
 }
 
+/* 당근 사진·글 초고속 등록 도우미 */
+.photo-helper-scroll {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+
+.photo-ref-card {
+  flex: 0 0 112px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.15s ease;
+}
+
+.photo-ref-card.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(255, 111, 15, 0.16);
+}
+
+.photo-ref-thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 7px;
+  background: var(--surface-alt);
+  cursor: pointer;
+}
+
+.photo-ref-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-ref-save {
+  width: 100%;
+  padding: 5px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.photo-ref-save:active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.camera-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.taken-photos-wrap {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.taken-photo-item {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1.5px solid var(--primary);
+}
+
+.taken-photo-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.taken-photo-del {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.karrot-quick-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.karrot-quick-chips .btn {
+  padding: 7px 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .star-btn {
   border: none;
   background: transparent;

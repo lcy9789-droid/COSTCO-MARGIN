@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import requests
+
 from backend.config import FRONTEND_DIR, TRADE_MODE_PRESETS
 from backend.db import Database
 from backend.margin import calculate_margin, generate_karrot_post
@@ -24,6 +26,24 @@ from backend.sync_service import SyncService
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("image/svg+xml", ".svg")
+
+IMAGE_PROXY_ALLOWED_SUFFIXES = (
+    "costco.co.kr",
+    "pstatic.net",
+    "weeklycoco.kr",
+    "supabase.co",
+)
+
+
+def _is_allowed_image_url(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    return any(host == sfx or host.endswith(f".{sfx}") for sfx in IMAGE_PROXY_ALLOWED_SUFFIXES)
 
 
 class AppContext:
@@ -114,9 +134,41 @@ def make_handler(ctx: AppContext):
                 return
 
             try:
-                # 1) Health & Summary
+                # 1) Health, Image Proxy & Summary
                 if path == "/api/health" and method == "GET":
                     self._send_json({"ok": True, "service": "costco-margin-hunter"})
+                    return
+
+                if path == "/api/image-proxy" and method == "GET":
+                    raw_url = (qs.get("url", [""])[0] or "").strip()
+                    if not raw_url or not _is_allowed_image_url(raw_url):
+                        self._send_json({"ok": False, "error": "허용되지 않은 이미지 주소입니다."}, status=400)
+                        return
+                    try:
+                        resp = requests.get(
+                            raw_url,
+                            headers={
+                                "User-Agent": (
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                                )
+                            },
+                            timeout=8.0,
+                        )
+                    except requests.RequestException as exc:
+                        self._send_json({"ok": False, "error": f"이미지 불러오기 실패: {exc}"}, status=502)
+                        return
+                    ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    if resp.status_code != 200 or not ctype.startswith("image/") or len(resp.content) > 8 * 1024 * 1024:
+                        self._send_json({"ok": False, "error": "유효한 이미지를 불러오지 못했습니다."}, status=502)
+                        return
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(resp.content)))
+                    self.send_header("Cache-Control", "public, max-age=3600")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(resp.content)
                     return
 
                 if path == "/api/summary" and method == "GET":

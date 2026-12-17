@@ -579,6 +579,15 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertEqual(m_no_est["effective_costco_price"], 50000)
         self.assertEqual(m_no_est["price_basis"], "online")
 
+        # 이미지 프록시 SSRF 차단 검증 (허용되지 않은 도메인/http 차단)
+        for bad_url in (
+            "http://127.0.0.1:8080/api/health",
+            "https://evil.example.com/a.jpg",
+            "https://costco.co.kr.evil.com/a.jpg",
+        ):
+            r_bad = requests.get(f"{self.base_url}/api/image-proxy", params={"url": bad_url}, timeout=5)
+            self.assertEqual(r_bad.status_code, 400, f"SSRF 미차단: {bad_url}")
+
         # 3) Product detail & offline price patch
         r_det = requests.get(f"{self.base_url}/api/products/{first_id}", timeout=5)
         self.assertEqual(r_det.status_code, 200)

@@ -1001,7 +1001,135 @@
     ta.select();
     const ok = document.execCommand("copy");
     document.body.removeChild(ta);
-    return ok;
+    if (ok) return true;
+    return false;
+  }
+
+  // ---------- Daangn Photo Helper (1:1 Square Prep, 1-Tap Save & Web Share) ----------
+  function collectProductPhotos(p) {
+    const seen = new Set();
+    const out = [];
+    const add = (url, label, kind) => {
+      const u = String(url || "").trim();
+      if (!u || !u.startsWith("http") || seen.has(u)) return;
+      seen.add(u);
+      out.push({ url: u, label, kind });
+    };
+    add(p.image_url, p.offline_price_source === "weeklycoco_store" ? "매장 대표사진" : "코스트코 사진", "main");
+    add(p.naver_matched_image, "네이버 상품사진", "naver");
+    (p.naver_top_matches || []).forEach((m, i) => {
+      if (m && m.image) add(m.image, `네이버 참고 ${i + 1}`, "naver");
+    });
+    add(p.offline_price_tag_url, "매장 가격표", "pricetag");
+    return out.slice(0, 5);
+  }
+
+  function sanitizeFileBase(name) {
+    return (
+      String(name || "costco-item")
+        .replace(/[^\w가-힣-]+/g, "_")
+        .replace(/_+/g, "_")
+        .replace(/^_|_$/g, "")
+        .slice(0, 32) || "costco_item"
+    );
+  }
+
+  function makeSquareJpegFile(blobOrFile, fileName, options = {}) {
+    const { fitMode = "cover", addBadge = false } = options;
+    return new Promise((resolve, reject) => {
+      const objUrl = URL.createObjectURL(blobOrFile);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const size = 1080;
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, size, size);
+
+          const iw = img.naturalWidth || img.width;
+          const ih = img.naturalHeight || img.height;
+          if (fitMode === "contain") {
+            const scale = Math.min(size / iw, size / ih);
+            const dw = iw * scale;
+            const dh = ih * scale;
+            ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+          } else {
+            const side = Math.min(iw, ih);
+            const sx = (iw - side) / 2;
+            const sy = (ih - side) / 2;
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+          }
+
+          if (addBadge) {
+            ctx.save();
+            ctx.fillStyle = "rgba(255, 111, 15, 0.92)";
+            const bx = 36;
+            const by = 36;
+            const bw = 286;
+            const bh = 62;
+            const r = 31;
+            ctx.beginPath();
+            ctx.moveTo(bx + r, by);
+            ctx.arcTo(bx + bw, by, bx + bw, by + bh, r);
+            ctx.arcTo(bx + bw, by + bh, bx, by + bh, r);
+            ctx.arcTo(bx, by + bh, bx, by, r);
+            ctx.arcTo(bx, by, bx + bw, by, r);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 30px sans-serif";
+            ctx.textBaseline = "middle";
+            ctx.fillText("✨ 미개봉 새상품", bx + 28, by + bh / 2 + 1);
+            ctx.restore();
+          }
+
+          canvas.toBlob(
+            (outBlob) => {
+              URL.revokeObjectURL(objUrl);
+              if (!outBlob) {
+                reject(new Error("이미지 변환 실패"));
+                return;
+              }
+              resolve(new File([outBlob], fileName, { type: "image/jpeg" }));
+            },
+            "image/jpeg",
+            0.9
+          );
+        } catch (err) {
+          URL.revokeObjectURL(objUrl);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        reject(new Error("이미지 로드 실패"));
+      };
+      img.src = objUrl;
+    });
+  }
+
+  async function fetchRemotePhotoAsFile(rawUrl, fileName, addBadge = false) {
+    const fetchUrl = staticRuntime.enabled
+      ? rawUrl
+      : `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
+    const resp = await fetch(fetchUrl, { mode: "cors" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    return makeSquareJpegFile(blob, fileName, { fitMode: "contain", addBadge });
+  }
+
+  function triggerDownloadFile(file) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name || "daangn_photo.jpg";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
   function gradeLabel(grade) {
@@ -1479,6 +1607,26 @@
            </div>`
         : "";
 
+    const productPhotos = collectProductPhotos(p);
+    const photoCardsHtml = productPhotos.length
+      ? `<div class="photo-helper-scroll" id="modalPhotoGallery">
+          ${productPhotos
+            .map(
+              (ph, idx) => `
+            <div class="photo-ref-card ${idx === 0 ? "selected" : ""}" data-photo-idx="${idx}" data-photo-url="${esc(ph.url)}">
+              <img src="${esc(ph.url)}" alt="${esc(ph.label)}" class="photo-ref-thumb" loading="lazy" />
+              <span class="photo-ref-tag">${esc(ph.label)}</span>
+              <button type="button" class="photo-ref-save" data-save-url="${esc(ph.url)}" data-save-idx="${idx}">📥 저장</button>
+            </div>
+          `
+            )
+            .join("")}
+        </div>`
+      : `<p class="field-hint" style="margin:0;">수집된 참고 사진이 없습니다. 아래 카메라 버튼으로 실물 사진을 바로 촬영하세요.</p>`;
+
+    const initialSalePrice = Number(p.expected_sale_price || 0);
+    const initialTitle = `[새상품] ${p.name} (미개봉)`;
+
     $("#modalBody").innerHTML = `
       ${legalAlertHtml}
 
@@ -1575,28 +1723,61 @@
         ${matchesHtml}
       </div>
 
-      <!-- 당근마켓 판매글 자동 생성 -->
+      <!-- 당근마켓 사진 & 판매글 초고속 등록 도우미 -->
       <div class="detail-section">
         <div class="row-between" style="margin-bottom:8px;">
-          <h4 style="margin:0;">🥕 당근마켓 판매글 자동 생성</h4>
-          <button id="btnCopyKarrotInline" class="btn btn-primary btn-xs">📋 복사</button>
+          <h4 style="margin:0;">📸 당근 사진 · 판매글 초고속 등록</h4>
+          <span class="badge badge-muted">1:1 자동정리</span>
         </div>
+
+        ${photoCardsHtml}
+
+        <div class="camera-action-row">
+          <button type="button" id="btnDaangnCamera" class="btn btn-secondary">📸 실물 사진 찍기</button>
+          <button type="button" id="btnDaangnGallery" class="btn btn-secondary">🖼️ 갤러리 선택</button>
+          <input type="file" id="daangnCameraInput" accept="image/*" capture="environment" multiple class="hidden" />
+          <input type="file" id="daangnGalleryInput" accept="image/*" multiple class="hidden" />
+        </div>
+
+        <label class="checkbox-row" style="margin-top:8px;font-size:12px;">
+          <input type="checkbox" id="chkPhotoBadge" />
+          <span>사진 좌상단에 '✨ 미개봉 새상품' 배지 넣기</span>
+        </label>
+
+        <div id="takenPhotosWrap" class="taken-photos-wrap hidden"></div>
+
+        <div class="karrot-quick-chips">
+          <button type="button" id="btnCopyKarrotTitle" class="btn btn-outline">📋 제목 복사</button>
+          <button type="button" id="btnCopyKarrotPrice" class="btn btn-outline">💰 가격 복사</button>
+          <button type="button" id="btnCopyKarrotInline" class="btn btn-outline">📝 본문 복사</button>
+        </div>
+
         <div id="karrotPostPreview" class="karrot-preview">${esc(p.karrot_post ? p.karrot_post.full_text : "")}</div>
+
+        <div class="action-grid" style="margin-top:8px;">
+          <button type="button" id="btnSharePhotoAndText" class="btn btn-secondary">📤 사진+글 저장·공유</button>
+          <button type="button" id="btnOpenDaangnPost" class="btn btn-primary">🥕 글복사 + 당근열기 ↗</button>
+        </div>
+        <p class="field-hint" style="margin:7px 0 0;">
+          💡 당근 정책상 실물 사진 1장 이상 첨부를 권장합니다. 위 [실물 사진 찍기]로 찍으면 1:1 정사각형으로 자동 정리되어 바로 저장·공유할 수 있습니다.
+        </p>
       </div>
 
       <!-- 하단 원클릭 액션 -->
       <div class="sticky-sheet-actions">
         <button id="btnModalWatch" class="btn btn-secondary">${p.is_watched ? "★ 찜해제" : "☆ 찜하기"}</button>
         <button id="btnModalAddLedger" class="btn btn-secondary">📒 매입기록</button>
-        <button id="btnModalCopyKarrot" class="btn btn-primary">🥕 글 복사</button>
+        <button id="btnModalCopyKarrot" class="btn btn-primary">🥕 글복사·당근</button>
       </div>
     `;
 
     // 슬라이더 실시간 시뮬레이션
     const slider = $("#simRatioSlider");
+    let currentSalePrice = initialSalePrice;
     slider.addEventListener("input", () => {
       const pct = Number(slider.value);
       const salePrice = roundMarketPrice(naverLow * (pct / 100));
+      currentSalePrice = salePrice;
       const fee = Math.round(salePrice * feeRate);
       const net = salePrice - effectiveCostco - shipping - fee;
       const roi = effectiveCostco > 0 ? (net / effectiveCostco) * 100 : 0;
@@ -1643,14 +1824,178 @@
       openProductModal(p.id);
     });
 
-    // 당근글 복사
+    // 당근 사진 도우미 (참고사진 1탭 저장 + 카메라 실물 1:1 자동정리 + 모바일 공유)
+    const fileBase = sanitizeFileBase(p.name);
+    let selectedPhotoUrl = productPhotos.length ? productPhotos[0].url : "";
+    let takenPhotos = []; // { file, previewUrl }
+
+    const renderTakenPhotos = () => {
+      const wrap = $("#takenPhotosWrap");
+      if (!wrap) return;
+      if (!takenPhotos.length) {
+        wrap.classList.add("hidden");
+        wrap.innerHTML = "";
+        return;
+      }
+      wrap.classList.remove("hidden");
+      wrap.innerHTML = takenPhotos
+        .map(
+          (tp, idx) => `
+          <div class="taken-photo-item">
+            <img src="${tp.previewUrl}" alt="실물사진 ${idx + 1}" />
+            <button type="button" class="taken-photo-del" data-del-idx="${idx}" aria-label="삭제">✕</button>
+          </div>
+        `
+        )
+        .join("");
+      wrap.querySelectorAll(".taken-photo-del").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const i = Number(btn.dataset.delIdx);
+          const removed = takenPhotos.splice(i, 1)[0];
+          if (removed) URL.revokeObjectURL(removed.previewUrl);
+          renderTakenPhotos();
+        });
+      });
+    };
+
+    const handlePickedFiles = async (fileList) => {
+      const rawFiles = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+      if (!rawFiles.length) return;
+      const addBadge = Boolean($("#chkPhotoBadge") && $("#chkPhotoBadge").checked);
+      showToast(`📸 사진 ${rawFiles.length}장 당근용 1:1 정리 중...`);
+      for (let i = 0; i < rawFiles.length; i++) {
+        try {
+          const sqFile = await makeSquareJpegFile(
+            rawFiles[i],
+            `${fileBase}_real_${takenPhotos.length + 1}.jpg`,
+            { fitMode: "cover", addBadge }
+          );
+          takenPhotos.push({ file: sqFile, previewUrl: URL.createObjectURL(sqFile) });
+        } catch (_) {}
+      }
+      renderTakenPhotos();
+      showToast(`✅ 당근용 1:1 실물 사진 ${takenPhotos.length}장 준비 완료!`);
+    };
+
+    $("#btnDaangnCamera").addEventListener("click", () => $("#daangnCameraInput").click());
+    $("#btnDaangnGallery").addEventListener("click", () => $("#daangnGalleryInput").click());
+    $("#daangnCameraInput").addEventListener("change", (e) => {
+      handlePickedFiles(e.target.files);
+      e.target.value = "";
+    });
+    $("#daangnGalleryInput").addEventListener("change", (e) => {
+      handlePickedFiles(e.target.files);
+      e.target.value = "";
+    });
+
+    const saveRefPhoto = async (url, idx) => {
+      const addBadge = Boolean($("#chkPhotoBadge") && $("#chkPhotoBadge").checked);
+      try {
+        const f = await fetchRemotePhotoAsFile(url, `${fileBase}_${idx + 1}.jpg`, addBadge);
+        triggerDownloadFile(f);
+        showToast("📥 1:1 당근용 사진이 저장되었습니다!");
+      } catch (_) {
+        window.open(url, "_blank", "noopener");
+        showToast("📱 새 창에서 사진을 길게 눌러 저장하세요!");
+      }
+    };
+
+    const galleryEl = $("#modalPhotoGallery");
+    if (galleryEl) {
+      galleryEl.querySelectorAll(".photo-ref-card").forEach((card) => {
+        const thumb = card.querySelector(".photo-ref-thumb");
+        if (thumb) {
+          thumb.addEventListener("click", () => {
+            galleryEl.querySelectorAll(".photo-ref-card").forEach((c) => c.classList.remove("selected"));
+            card.classList.add("selected");
+            selectedPhotoUrl = card.dataset.photoUrl || "";
+          });
+        }
+        const saveBtn = card.querySelector(".photo-ref-save");
+        if (saveBtn) {
+          saveBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            saveRefPhoto(saveBtn.dataset.saveUrl, Number(saveBtn.dataset.saveIdx || 0));
+          });
+        }
+      });
+    }
+
+    // 당근글 항목별 복사 (제목 / 가격 / 본문)
+    const getKarrotBodyOnly = () => {
+      const full = $("#karrotPostPreview").textContent || "";
+      const parts = full.split(/\n\n/);
+      return parts.length > 1 ? parts.slice(1).join("\n\n") : full;
+    };
+
+    $("#btnCopyKarrotTitle").addEventListener("click", async () => {
+      const ok = await copyToClipboard(initialTitle);
+      showToast(ok ? "📋 당근 제목이 복사되었습니다!" : "복사에 실패했습니다");
+    });
+
+    $("#btnCopyKarrotPrice").addEventListener("click", async () => {
+      const priceStr = String(currentSalePrice || initialSalePrice || 0);
+      const ok = await copyToClipboard(priceStr);
+      showToast(ok ? `💰 판매가(${Number(priceStr).toLocaleString("ko-KR")})가 복사되었습니다!` : "복사에 실패했습니다");
+    });
+
     const doCopy = async () => {
-      const txt = $("#karrotPostPreview").textContent;
+      const txt = getKarrotBodyOnly();
       const ok = await copyToClipboard(txt);
-      showToast(ok ? "🥕 당근 판매글이 클립보드에 복사되었습니다!" : "복사에 실패했습니다");
+      showToast(ok ? "📝 당근 판매 본문이 복사되었습니다!" : "복사에 실패했습니다");
     };
     $("#btnCopyKarrotInline").addEventListener("click", doCopy);
-    $("#btnModalCopyKarrot").addEventListener("click", doCopy);
+
+    // 사진 + 글 한 번에 저장/공유
+    $("#btnSharePhotoAndText").addEventListener("click", async () => {
+      const fullText = $("#karrotPostPreview").textContent || "";
+      await copyToClipboard(fullText);
+      const addBadge = Boolean($("#chkPhotoBadge") && $("#chkPhotoBadge").checked);
+
+      let filesToUse = takenPhotos.map((tp) => tp.file);
+      if (!filesToUse.length && selectedPhotoUrl) {
+        try {
+          const refFile = await fetchRemotePhotoAsFile(selectedPhotoUrl, `${fileBase}_1.jpg`, addBadge);
+          filesToUse = [refFile];
+        } catch (_) {
+          window.open(selectedPhotoUrl, "_blank", "noopener");
+          showToast("📋 글 복사 완료! 새 창 사진을 길게 눌러 저장하세요");
+          return;
+        }
+      }
+
+      if (!filesToUse.length) {
+        showToast("📋 판매글은 복사했습니다! [실물 사진 찍기]로 사진을 추가해 보세요");
+        return;
+      }
+
+      if (navigator.canShare && navigator.canShare({ files: filesToUse })) {
+        try {
+          await navigator.share({
+            files: filesToUse,
+            title: initialTitle,
+            text: fullText,
+          });
+          showToast("✅ 사진+글 공유 완료! (판매글도 클립보드에 복사됨)");
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
+
+      filesToUse.forEach((f) => triggerDownloadFile(f));
+      showToast(`📥 사진 ${filesToUse.length}장 저장 + 판매글 복사 완료!`);
+    });
+
+    // 글 복사 후 당근 열기
+    const openDaangnWithCopy = async () => {
+      const txt = $("#karrotPostPreview").textContent || "";
+      await copyToClipboard(txt);
+      showToast("🥕 판매글 복사 완료! 당근에서 사진 첨부 후 붙여넣기 하세요");
+      window.open("https://www.daangn.com/kr/buy-sell/", "_blank", "noopener");
+    };
+    $("#btnOpenDaangnPost").addEventListener("click", openDaangnWithCopy);
+    $("#btnModalCopyKarrot").addEventListener("click", openDaangnWithCopy);
 
     // 찜하기
     $("#btnModalWatch").addEventListener("click", async () => {
