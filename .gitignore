@@ -21,3 +21,12 @@ venv/
 Thumbs.db
 .vscode/
 .idea/
+
+# Android build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+*.apk
+*.aab

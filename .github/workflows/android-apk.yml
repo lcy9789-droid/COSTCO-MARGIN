@@ -1,0 +1,88 @@
+name: Build Android Native APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Refresh bundled offline seed snapshot
+        working-directory: .
+        run: |
+          python3 -c '
+          import gzip
+          from pathlib import Path
+          src = Path("docs/data/snapshot.json")
+          if src.is_file():
+              dest = Path("android/app/src/main/assets/seed_snapshot.json.gz")
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(gzip.compress(src.read_bytes(), compresslevel=9))
+              print("Updated seed asset:", dest.stat().st_size, "bytes")
+          '
+
+      - name: Cache persistent APK signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: costco-margin-debug-keystore-v1
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Run Kotlin JVM unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon
+
+      - name: Build Android Release APK
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Prepare APK deliverable
+        working-directory: .
+        run: |
+          mkdir -p release_out
+          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Built APK: $APK_PATH"
+          cp "$APK_PATH" release_out/CostcoMarginHunter.apk
+          ls -lh release_out/CostcoMarginHunter.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CostcoMarginHunter-apk
+          path: release_out/CostcoMarginHunter.apk
+
+      - name: Publish APK to GitHub Releases (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest release_out/CostcoMarginHunter.apk --clobber
+          else
+            gh release create latest release_out/CostcoMarginHunter.apk \
+              --title "코스트코 마진 헌터 Android 네이티브 앱 (APK)" \
+              --notes "WebView 없는 100% 순수 Android 네이티브 앱(Kotlin + Jetpack Compose). 폰에서 직접 코스트코·주간코코 실제매장가·네이버·당근을 파싱하고 사진·글을 당근 앱으로 바로 공유합니다."
+          fi
