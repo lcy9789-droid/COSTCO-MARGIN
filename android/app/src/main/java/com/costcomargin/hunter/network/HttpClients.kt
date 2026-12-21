@@ -11,8 +11,10 @@ import com.costcomargin.hunter.engine.RawCostcoItem
 import com.costcomargin.hunter.engine.WeeklyCocoParser
 import com.costcomargin.hunter.engine.WeeklyCocoStoreEntry
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -66,6 +68,28 @@ object HttpClients {
                 } else {
                     Result.success(resp.body?.bytes() ?: ByteArray(0))
                 }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun postJson(url: String, jsonBody: String, timeoutSec: Long = 30L): Result<Pair<Int, String>> {
+        return try {
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DESKTOP_UA)
+                .post(jsonBody.toRequestBody(mediaType))
+                .build()
+            val client = if (timeoutSec == 15L) {
+                sharedClient
+            } else {
+                sharedClient.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
+            }
+            client.newCall(req).execute().use { resp ->
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                Result.success(resp.code to bytes.toString(Charsets.UTF_8))
             }
         } catch (e: Exception) {
             Result.failure(e)

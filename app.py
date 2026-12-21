@@ -17,8 +17,8 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-from backend.config import FRONTEND_DIR, TRADE_MODE_PRESETS
-from backend.db import Database
+from backend.config import DEFAULT_SETTINGS, FRONTEND_DIR, TRADE_MODE_PRESETS
+from backend.db import Database, utc_now_iso
 from backend.margin import calculate_margin, generate_karrot_post
 from backend.naver_client import NaverShoppingClient
 from backend.sync_service import SyncService
@@ -72,6 +72,9 @@ def make_handler(ctx: AppContext):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.end_headers()
             self.wfile.write(body)
 
@@ -134,9 +137,27 @@ def make_handler(ctx: AppContext):
                 return
 
             try:
-                # 1) Health, Image Proxy & Summary
+                # 1) Health, Snapshot, Image Proxy & Summary
                 if path == "/api/health" and method == "GET":
                     self._send_json({"ok": True, "service": "costco-margin-hunter"})
+                    return
+
+                if path == "/api/snapshot" and method == "GET":
+                    products = ctx.db.list_products(filter_status="all", sort="profit_desc", limit=500)
+                    logs = ctx.db.list_sync_logs(limit=10)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "generated_at": utc_now_iso(),
+                            "default_settings": {
+                                k: v
+                                for k, v in DEFAULT_SETTINGS.items()
+                                if k not in ("naver_client_id", "naver_client_secret")
+                            },
+                            "products": products,
+                            "sync_logs": logs,
+                        }
+                    )
                     return
 
                 if path == "/api/image-proxy" and method == "GET":
@@ -509,6 +530,13 @@ def make_handler(ctx: AppContext):
 
         def do_DELETE(self) -> None:
             self._dispatch("DELETE")
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
 
     return RequestHandler
 

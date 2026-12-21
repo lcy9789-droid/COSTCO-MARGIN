@@ -1316,7 +1316,7 @@
   }
 
   // ---------- Deals List ----------
-  async function loadDeals() {
+  async function loadDeals(allowFallback = true) {
     const params = new URLSearchParams({
       filter_status: "allowed",
       only_verified_store: "1",
@@ -1350,6 +1350,19 @@
 
     const res = await api(`/api/products?${params.toString()}`);
     state.deals = res.items || [];
+    if (
+      allowFallback &&
+      state.deals.length === 0 &&
+      state.onlyDaangnVerified &&
+      !state.searchQuery.trim() &&
+      state.selectedCategory === "전체"
+    ) {
+      state.onlyDaangnVerified = false;
+      if ($("#chkOnlyDaangn")) $("#chkOnlyDaangn").checked = false;
+      showToast("당근 실거래 매물이 없어 실제매장가·네이버 수익 상품으로 자동 전환했습니다");
+      await loadSummary();
+      return loadDeals(false);
+    }
     const scopeTxt = state.onlyDaangnVerified ? "당근실거래·실제매장가" : "실제매장가";
     const labelPrefix = state.minProfit === "1" ? `${scopeTxt} 꿀매` : state.minProfit ? `${won(state.minProfit)} 이상 ${scopeTxt}` : `${scopeTxt} 상품`;
     const liqSuffix = state.minLiquidity ? ` (거래 ${state.minLiquidity}점↑)` : "";
@@ -1856,6 +1869,16 @@
       await api(`/api/products/${p.id}`, { method: "PATCH", body: payload });
       showToast("가격이 반영되어 순이익이 재계산되었습니다");
       await loadSummary();
+      if (
+        state.onlyDaangnVerified &&
+        Number(state.summary?.stats?.allowed_count || 0) === 0 &&
+        Number(state.summary?.stats?.total_products || 0) > 0
+      ) {
+        state.onlyDaangnVerified = false;
+        if ($("#chkOnlyDaangn")) $("#chkOnlyDaangn").checked = false;
+        await loadSummary();
+        showToast("당근 실거래 매물이 없어 실제매장가·네이버 수익 상품을 자동 표시합니다");
+      }
       await loadDeals();
       openProductModal(p.id);
     });
@@ -2039,6 +2062,16 @@
       await api(`/api/products/${p.id}`, { method: "PATCH", body: { is_watched: next } });
       showToast(next ? "⭐ 찜 목록에 추가했습니다" : "찜 해제했습니다");
       await loadSummary();
+      if (
+        state.onlyDaangnVerified &&
+        Number(state.summary?.stats?.allowed_count || 0) === 0 &&
+        Number(state.summary?.stats?.total_products || 0) > 0
+      ) {
+        state.onlyDaangnVerified = false;
+        if ($("#chkOnlyDaangn")) $("#chkOnlyDaangn").checked = false;
+        await loadSummary();
+        showToast("당근 실거래 매물이 없어 실제매장가·네이버 수익 상품을 자동 표시합니다");
+      }
       await loadDeals();
       openProductModal(p.id);
     });
@@ -2755,6 +2788,16 @@
       });
       showToast(checked ? "🥕 실제 당근 거래금액 확인 상품만 표시합니다" : "당근 매물 없는 네이버 추정 상품도 함께 표시합니다");
       await loadSummary();
+      if (
+        state.onlyDaangnVerified &&
+        Number(state.summary?.stats?.allowed_count || 0) === 0 &&
+        Number(state.summary?.stats?.total_products || 0) > 0
+      ) {
+        state.onlyDaangnVerified = false;
+        if ($("#chkOnlyDaangn")) $("#chkOnlyDaangn").checked = false;
+        await loadSummary();
+        showToast("당근 실거래 매물이 없어 실제매장가·네이버 수익 상품을 자동 표시합니다");
+      }
       await loadDeals();
     });
     $("#chkOnlySale").addEventListener("change", (e) => {
@@ -2774,6 +2817,16 @@
       });
       showToast(checked ? "💊 건강기능식품 제외가 적용되었습니다" : "건강기능식품이 다시 표시됩니다");
       await loadSummary();
+      if (
+        state.onlyDaangnVerified &&
+        Number(state.summary?.stats?.allowed_count || 0) === 0 &&
+        Number(state.summary?.stats?.total_products || 0) > 0
+      ) {
+        state.onlyDaangnVerified = false;
+        if ($("#chkOnlyDaangn")) $("#chkOnlyDaangn").checked = false;
+        await loadSummary();
+        showToast("당근 실거래 매물이 없어 실제매장가·네이버 수익 상품을 자동 표시합니다");
+      }
       await loadDeals();
     });
 
@@ -2807,6 +2860,16 @@
         state.onlyDaangnVerified = Boolean(state.settings.only_daangn_verified);
       }
       await loadSummary();
+      if (
+        state.onlyDaangnVerified &&
+        Number(state.summary?.stats?.allowed_count || 0) === 0 &&
+        Number(state.summary?.stats?.total_products || 0) > 0
+      ) {
+        state.onlyDaangnVerified = false;
+        if ($("#chkOnlyDaangn")) $("#chkOnlyDaangn").checked = false;
+        await loadSummary();
+        showToast("당근 실거래 매물이 없어 실제매장가·네이버 수익 상품을 자동 표시합니다");
+      }
       await loadDeals();
     } catch (err) {
       showToast("초기 데이터를 불러오는 중 오류가 발생했습니다");

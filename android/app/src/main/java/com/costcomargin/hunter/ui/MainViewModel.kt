@@ -79,6 +79,8 @@ data class MainUiState(
     val ledgerSummary: LedgerSummary = LedgerSummary(),
     val ledgerItems: List<LedgerEntry> = emptyList(),
     val isLoadingInitial: Boolean = true,
+    val isAutoSyncingServer: Boolean = false,
+    val autoRelaxNotice: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -111,6 +113,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             refreshSummaryAndDeals()
+            autoSyncFromServer(force = false)
+        }
+    }
+
+    fun onAppForeground() {
+        if (!_ui.value.isLoadingInitial && !_ui.value.isAutoSyncingServer) {
+            viewModelScope.launch {
+                autoSyncFromServer(force = false)
+            }
+        }
+    }
+
+    private suspend fun autoSyncFromServer(force: Boolean) {
+        if (!force && !repo.shouldAutoSyncFromServer()) return
+        _ui.update { it.copy(isAutoSyncingServer = true) }
+        val res = repo.syncLatestSnapshotFromServer(silent = !force)
+        _ui.update { it.copy(isAutoSyncingServer = false, syncLogs = repo.listSyncLogs()) }
+        if (res.isSuccess) {
+            refreshSummaryAndDeals()
+            if (force) {
+                toast(res.getOrNull() ?: "☁️ 서버 최신 시세를 반영했습니다")
+            }
+        } else if (force) {
+            toast(res.exceptionOrNull()?.message ?: "서버 동기화에 실패했습니다")
         }
     }
 
@@ -134,24 +160,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSummaryAndDeals() {
         viewModelScope.launch {
             val st = _ui.value
-            val summary = repo.getSummaryStats(
-                onlyVerifiedStore = true,
-                onlyDaangnVerified = st.onlyDaangnVerified,
-            )
-            val deals = repo.listProducts(
+            var effDaangn = st.onlyDaangnVerified
+            var effLiq = st.minLiquidity
+            var notice: String? = null
+
+            var deals = repo.listProducts(
                 filterStatus = "allowed",
                 category = st.selectedCategory,
                 query = st.searchQuery,
                 onlyOnSale = st.onlyOnSale,
                 minProfit = st.minProfit,
-                minLiquidity = st.minLiquidity.takeIf { it > 0 },
+                minLiquidity = effLiq.takeIf { it > 0 },
                 onlyVerifiedStore = true,
-                onlyDaangnVerified = st.onlyDaangnVerified,
+                onlyDaangnVerified = effDaangn,
                 hideProhibited = st.hideProhibited,
                 excludeHff = st.excludeHff,
                 sort = st.sortOption.key,
             )
-            _ui.update { it.copy(summary = summary, deals = deals) }
+
+            if (deals.isEmpty() && st.searchQuery.isBlank() && st.selectedCategory == "전체" && !st.onlyOnSale) {
+                if (effDaangn) {
+                    val noDaangn = repo.listProducts(
+                        filterStatus = "allowed",
+                        minProfit = st.minProfit,
+                        minLiquidity = effLiq.takeIf { it > 0 },
+                        onlyVerifiedStore = true,
+                        onlyDaangnVerified = false,
+                        hideProhibited = st.hideProhibited,
+                        excludeHff = st.excludeHff,
+                        sort = st.sortOption.key,
+                    )
+                    if (noDaangn.isNotEmpty()) {
+                        effDaangn = false
+                        deals = noDaangn
+                        notice = "당근 실매물 확인 상품이 0건이어서 실제매장가·네이버 수익 상품을 자동 표시했습니다."
+                    }
+                }
+                if (deals.isEmpty() && effLiq > 0) {
+                    val relaxedLiq = repo.listProducts(
+                        filterStatus = "allowed",
+                        minProfit = st.minProfit,
+                        minLiquidity = null,
+                        onlyVerifiedStore = true,
+                        onlyDaangnVerified = effDaangn,
+                        hideProhibited = st.hideProhibited,
+                        excludeHff = st.excludeHff,
+                        sort = st.sortOption.key,
+                    )
+                    if (relaxedLiq.isNotEmpty()) {
+                        effLiq = 0
+                        deals = relaxedLiq
+                        notice = "거래점수 ${st.minLiquidity}점↑ 상품이 없어 전체 실제매장가 수익 상품을 표시합니다."
+                    }
+                }
+            }
+
+            val summary = repo.getSummaryStats(
+                onlyVerifiedStore = true,
+                onlyDaangnVerified = effDaangn,
+            )
+            _ui.update {
+                it.copy(
+                    onlyDaangnVerified = effDaangn,
+                    minLiquidity = effLiq,
+                    autoRelaxNotice = notice,
+                    summary = summary,
+                    deals = deals,
+                )
+            }
         }
     }
 
@@ -424,7 +500,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runGitHubSnapshotSync() {
         viewModelScope.launch {
-            val msg = repo.syncLatestSnapshotFromGitHub()
+            autoSyncFromServer(force = true)
+        }
+    }
+
+    fun runRemoteServerScrape() {
+        viewModelScope.launch {
+            val msg = repo.triggerRemoteServerScrapeAndSync()
             toast(msg)
             _ui.update { it.copy(syncLogs = repo.listSyncLogs()) }
             refreshSummaryAndDeals()

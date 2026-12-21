@@ -796,6 +796,83 @@ class TestHttpServerIntegration(unittest.TestCase):
         r_ldel = requests.delete(f"{self.base_url}/api/ledger/{lid}", timeout=5)
         self.assertTrue(r_ldel.json()["ok"])
 
+        # 8) /api/snapshot endpoint + CORS header
+        r_snap = requests.get(f"{self.base_url}/api/snapshot", timeout=5)
+        self.assertEqual(r_snap.status_code, 200)
+        self.assertEqual(r_snap.headers.get("Access-Control-Allow-Origin"), "*")
+        snap_body = r_snap.json()
+        self.assertTrue(snap_body["ok"])
+        self.assertIn("products", snap_body)
+        self.assertGreater(len(snap_body["products"]), 0)
+
+    def test_snapshot_preserves_daangn_when_blocked(self) -> None:
+        from backend.config import DEFAULT_SETTINGS
+        from scripts.export_static_site import _evaluate_one_item
+
+        class _StubNaver:
+            def match_product(self, **_kw):
+                return {
+                    "matched": True,
+                    "naver_lowest_price": 45000,
+                    "naver_median_price": 47000,
+                    "match_confidence": 85.0,
+                    "matched_title": "테스트 상품",
+                    "matched_mall": "테스트몰",
+                    "matched_url": "https://example.com",
+                    "matched_image": "",
+                    "top_matches": [],
+                    "naver_source": "stub",
+                    "naver_purchase_count": 100,
+                    "naver_review_count": 50,
+                    "naver_keep_count": 20,
+                    "naver_seller_count": 3,
+                    "search_url": "",
+                }
+
+        class _BlockedDaangn:
+            def match_product(self, **_kw):
+                return {
+                    "found": False,
+                    "daangn_fetch_ok": False,
+                    "daangn_listing_count": 0,
+                    "daangn_excluded_used_count": 0,
+                    "daangn_total_listings": 0,
+                    "daangn_recent_14d_count": 0,
+                    "daangn_min_price": 0,
+                    "daangn_median_price": 0,
+                    "daangn_avg_price": 0,
+                    "daangn_top_listings": [],
+                    "daangn_search_url": "",
+                }
+
+        tl = threading.local()
+        tl.naver = _StubNaver()
+        tl.daangn = _BlockedDaangn()
+        raw = {
+            "costco_code": "COSTCO-999999",
+            "name": "세타필 크림 550g x 2",
+            "category": "뷰티/화장품",
+            "costco_price": 24990,
+            "costco_offline_price": 21990,
+            "offline_price_source": "weeklycoco_store",
+        }
+        prev = {
+            "costco_code": "COSTCO-999999",
+            "daangn_listing_count": 4,
+            "daangn_min_price": 32000,
+            "daangn_median_price": 36000,
+            "daangn_avg_price": 35000,
+            "daangn_total_listings": 12,
+            "daangn_recent_14d_count": 6,
+            "daangn_top_listings": [{"title": "세타필 크림 미개봉", "price": 32000}],
+            "daangn_search_url": "https://www.daangn.com/kr/search/buy-sell/?q=test",
+        }
+        rec = _evaluate_one_item(1, raw, dict(DEFAULT_SETTINGS), tl, prev_rec=prev)
+        self.assertEqual(rec["daangn_listing_count"], 4)
+        self.assertEqual(rec["daangn_min_price"], 32000)
+        self.assertGreater(rec["net_profit"], 0)
+        self.assertGreaterEqual(rec["liquidity_score"], 40)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

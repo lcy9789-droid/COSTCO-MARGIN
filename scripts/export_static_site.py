@@ -60,6 +60,7 @@ def _evaluate_one_item(
     raw: dict[str, Any],
     settings: dict[str, Any],
     thread_local: threading.local,
+    prev_rec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """스레드별 독립 세션으로 코스트코 상품 1건에 대해 필터링·법령·네이버 실구매가·당근 새상품 파싱."""
     if not hasattr(thread_local, "naver"):
@@ -162,16 +163,28 @@ def _evaluate_one_item(
         costco_price=rec["costco_price"],
         allow_live=True,
     )
-    if not matched["matched"] and raw.get("naver_lowest_price"):
-        rec["naver_lowest_price"] = int(raw["naver_lowest_price"])
-        rec["naver_median_price"] = int(raw.get("naver_median_price") or raw["naver_lowest_price"])
-        rec["naver_match_confidence"] = float(raw.get("naver_match_confidence") or 70.0)
-        rec["naver_matched_title"] = raw.get("naver_matched_title", "")
-        rec["naver_matched_mall"] = raw.get("naver_matched_mall", "")
-        rec["naver_matched_url"] = raw.get("naver_matched_url", matched["search_url"])
-        rec["naver_matched_image"] = raw.get("naver_matched_image", "")
-        rec["naver_top_matches"] = raw.get("naver_top_matches", [])
-        rec["naver_source"] = raw.get("naver_source", "naver_web_live")
+    if not matched["matched"]:
+        prev_src = prev_rec or raw
+        if prev_src.get("naver_lowest_price"):
+            rec["naver_lowest_price"] = int(prev_src["naver_lowest_price"])
+            rec["naver_median_price"] = int(prev_src.get("naver_median_price") or prev_src["naver_lowest_price"])
+            rec["naver_match_confidence"] = float(prev_src.get("naver_match_confidence") or 70.0)
+            rec["naver_matched_title"] = prev_src.get("naver_matched_title", "")
+            rec["naver_matched_mall"] = prev_src.get("naver_matched_mall", "")
+            rec["naver_matched_url"] = prev_src.get("naver_matched_url", matched["search_url"])
+            rec["naver_matched_image"] = prev_src.get("naver_matched_image", "")
+            rec["naver_top_matches"] = prev_src.get("naver_top_matches", [])
+            rec["naver_source"] = prev_src.get("naver_source", "naver_web_live")
+        else:
+            rec["naver_lowest_price"] = int(matched["naver_lowest_price"] or 0)
+            rec["naver_median_price"] = int(matched["naver_median_price"] or 0)
+            rec["naver_match_confidence"] = float(matched["match_confidence"] or 0.0)
+            rec["naver_matched_title"] = matched["matched_title"]
+            rec["naver_matched_mall"] = matched["matched_mall"]
+            rec["naver_matched_url"] = matched["matched_url"]
+            rec["naver_matched_image"] = matched["matched_image"]
+            rec["naver_top_matches"] = matched["top_matches"]
+            rec["naver_source"] = matched["naver_source"]
     else:
         rec["naver_lowest_price"] = int(matched["naver_lowest_price"] or 0)
         rec["naver_median_price"] = int(matched["naver_median_price"] or 0)
@@ -187,28 +200,51 @@ def _evaluate_one_item(
         rec["image_url"] = rec["naver_matched_image"]
 
     # 통과한 실제 매장가 상품 전체에 대해 당근 실거래가·거래량 직접 파싱
+    # 클라우드 러너 IP에서 당근 HTTP가 차단/실패(daangn_fetch_ok=False)된 경우에는 기존 유효 당근 시세 보존!
     daangn_res = daangn.match_product(
         costco_name=rec["name"],
         costco_brand=rec["brand"],
         costco_price=int(rec["costco_offline_price"] or rec["costco_price"]),
         allow_live=True,
     )
-    rec["daangn_listing_count"] = daangn_res["daangn_listing_count"]
-    rec["daangn_excluded_used_count"] = daangn_res.get("daangn_excluded_used_count", 0)
-    rec["daangn_min_price"] = daangn_res["daangn_min_price"]
-    rec["daangn_median_price"] = daangn_res["daangn_median_price"]
-    rec["daangn_avg_price"] = daangn_res["daangn_avg_price"]
-    rec["daangn_top_listings"] = daangn_res["daangn_top_listings"]
-    rec["daangn_search_url"] = daangn_res["daangn_search_url"]
+    prev_src = prev_rec or raw
+    has_prev_daangn = int(prev_src.get("daangn_listing_count") or 0) > 0 or int(prev_src.get("daangn_total_listings") or 0) > 0
+    if not daangn_res.get("daangn_fetch_ok", True) and has_prev_daangn:
+        rec["daangn_listing_count"] = int(prev_src.get("daangn_listing_count") or 0)
+        rec["daangn_excluded_used_count"] = int(prev_src.get("daangn_excluded_used_count") or 0)
+        rec["daangn_min_price"] = int(prev_src.get("daangn_min_price") or 0)
+        rec["daangn_median_price"] = int(prev_src.get("daangn_median_price") or 0)
+        rec["daangn_avg_price"] = int(prev_src.get("daangn_avg_price") or 0)
+        rec["daangn_top_listings"] = prev_src.get("daangn_top_listings") or []
+        rec["daangn_search_url"] = prev_src.get("daangn_search_url") or daangn_res["daangn_search_url"]
+        d_total_listings = int(prev_src.get("daangn_total_listings") or 0)
+        d_recent_14d = int(prev_src.get("daangn_recent_14d_count") or 0)
+        d_new_count = int(rec["daangn_listing_count"])
+    else:
+        rec["daangn_listing_count"] = daangn_res["daangn_listing_count"]
+        rec["daangn_excluded_used_count"] = daangn_res.get("daangn_excluded_used_count", 0)
+        rec["daangn_min_price"] = daangn_res["daangn_min_price"]
+        rec["daangn_median_price"] = daangn_res["daangn_median_price"]
+        rec["daangn_avg_price"] = daangn_res["daangn_avg_price"]
+        rec["daangn_top_listings"] = daangn_res["daangn_top_listings"]
+        rec["daangn_search_url"] = daangn_res["daangn_search_url"]
+        d_total_listings = int(daangn_res.get("daangn_total_listings") or 0)
+        d_recent_14d = int(daangn_res.get("daangn_recent_14d_count") or 0)
+        d_new_count = int(daangn_res.get("daangn_listing_count") or 0)
+
+    n_purchase = int(matched.get("naver_purchase_count") or prev_src.get("naver_purchase_count") or 0)
+    n_review = int(matched.get("naver_review_count") or prev_src.get("naver_review_count") or 0)
+    n_keep = int(matched.get("naver_keep_count") or prev_src.get("naver_keep_count") or 0)
+    n_sellers = int(matched.get("naver_seller_count") or (len(rec.get("naver_top_matches") or [])))
 
     liq = compute_liquidity_metrics(
-        naver_purchase_count=int(matched.get("naver_purchase_count") or 0),
-        naver_review_count=int(matched.get("naver_review_count") or 0),
-        naver_keep_count=int(matched.get("naver_keep_count") or 0),
-        naver_seller_count=int(matched.get("naver_seller_count") or 0),
-        daangn_total_listings=int(daangn_res.get("daangn_total_listings") or 0),
-        daangn_recent_14d_count=int(daangn_res.get("daangn_recent_14d_count") or 0),
-        daangn_new_listing_count=int(daangn_res.get("daangn_listing_count") or 0),
+        naver_purchase_count=n_purchase,
+        naver_review_count=n_review,
+        naver_keep_count=n_keep,
+        naver_seller_count=n_sellers,
+        daangn_total_listings=d_total_listings,
+        daangn_recent_14d_count=d_recent_14d,
+        daangn_new_listing_count=d_new_count,
     )
     rec.update(liq)
 
@@ -241,6 +277,11 @@ def build_live_snapshot(max_items: int = 260, workers: int = 6) -> dict[str, Any
     started_at = utc_now_iso()
     settings = dict(DEFAULT_SETTINGS)
     settings["costco_fetch_count"] = max_items
+
+    prev_items = load_existing_snapshot_products()
+    prev_by_code: dict[str, dict[str, Any]] = {
+        str(p.get("costco_code")): p for p in prev_items if p.get("costco_code")
+    }
 
     live_res = fetch_costco_online_live(max_items=max_items)
     raw_items: list[dict[str, Any]] = []
@@ -282,7 +323,6 @@ def build_live_snapshot(max_items: int = 260, workers: int = 6) -> dict[str, Any
                 f"온라인매칭 {len(verified_online)}건 + 매장전용 통과 {len(extras)}건 = 실제 매장가 {len(verified_online) + len(extras)}건"
             )
     else:
-        prev_items = load_existing_snapshot_products()
         if prev_items:
             raw_items = prev_items
             source_label = "naver_refresh_preserved_costco"
@@ -304,7 +344,14 @@ def build_live_snapshot(max_items: int = 260, workers: int = 6) -> dict[str, Any
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         futures = {
-            executor.submit(_evaluate_one_item, idx, raw, settings, thread_local): idx
+            executor.submit(
+                _evaluate_one_item,
+                idx,
+                raw,
+                settings,
+                thread_local,
+                prev_by_code.get(str(raw.get("costco_code") or "")),
+            ): idx
             for idx, raw in enumerate(raw_items, start=1)
         }
         for fut in as_completed(futures):

@@ -223,5 +223,11 @@ class CoreEnginesTest {
         assertEquals(34900, bulk[0].costcoPrice)
         assertEquals(27900, bulk[1].costcoPrice)
         assertEquals(1199000, bulk[2].costcoPrice)
+
+        val def = AppSettings()
+        assertTrue(def.onlyVerifiedStore)
+        assertTrue(def.onlyDaangnVerified)
+        assertEquals(40, def.minLiquidityScore)
+        assertEquals("", def.serverUrl)
     }
 }

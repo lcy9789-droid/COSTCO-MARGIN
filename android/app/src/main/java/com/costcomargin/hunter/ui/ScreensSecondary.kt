@@ -286,6 +286,7 @@ fun SyncScreen(
     onRunFullLiveSync: () -> Unit,
     onRefreshPricesOnly: () -> Unit,
     onRunGitHubSnapshotSync: () -> Unit,
+    onRequestServerScrape: () -> Unit,
     onRunBulkImport: (String) -> Unit,
 ) {
     var bulkText by remember { mutableStateOf("") }
@@ -302,21 +303,47 @@ fun SyncScreen(
         item {
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("🔄 폰에서 직접 실시간 파싱", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text("☁️ 서버 자동 연동 · 1초 불러오기", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     Text(
-                        "별도 서버나 API 키 없이 스마트폰 앱이 직접 코스트코 · 주간코코 실제 매장 가격표 · 네이버 최저가 · 당근 새상품 매물을 파싱합니다.",
+                        "서버가 매시간 코스트코·주간코코 실제 매장가·네이버·당근 시세를 미리 수집해 두며, 앱을 켜면 폰이 크롤링하지 않고 서버에서 바로 불러옵니다.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(onClick = onRunFullLiveSync, enabled = !sync.running, modifier = Modifier.fillMaxWidth()) {
-                        Text("⚡ 폰에서 전체 실시간 직접 수집 시작")
+                    Button(
+                        onClick = onRunGitHubSnapshotSync,
+                        enabled = !sync.running && !ui.isAutoSyncingServer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (ui.isAutoSyncingServer) "서버에서 불러오는 중..." else "🔄 서버 최신 시세 지금 불러오기")
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRefreshPricesOnly, enabled = !sync.running, modifier = Modifier.weight(1f)) {
-                            Text("🟢 시세만 재파싱", fontSize = 12.sp)
+                    if (ui.settings.serverUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = onRequestServerScrape,
+                            enabled = !sync.running,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("🖥️ 내 백엔드 서버에 즉시 재수집 요청", fontSize = 12.sp)
                         }
-                        OutlinedButton(onClick = onRunGitHubSnapshotSync, enabled = !sync.running, modifier = Modifier.weight(1f)) {
-                            Text("☁️ 1초 스냅샷 받기", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("📱 폰에서 직접 파싱 (선택·현장 보조)", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                    Text(
+                        "서버 연결 없이 급히 폰 자체에서 다시 긁고 싶을 때만 사용하세요.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onRunFullLiveSync, enabled = !sync.running, modifier = Modifier.weight(1f)) {
+                            Text("전체 직접수집", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = onRefreshPricesOnly, enabled = !sync.running, modifier = Modifier.weight(1f)) {
+                            Text("시세만 재파싱", fontSize = 12.sp)
                         }
                     }
                 }
@@ -593,6 +620,7 @@ fun SettingsScreen(
     var excludeOversea by remember(s) { mutableStateOf(s.excludeOverseaNaver) }
     var customExcl by remember(s) { mutableStateOf(s.customExcludeKeywords) }
     var karrotLoc by remember(s) { mutableStateOf(s.karrotLocation) }
+    var serverUrl by remember(s) { mutableStateOf(s.serverUrl) }
     var testMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     LazyColumn(
@@ -698,6 +726,14 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it },
+                        label = { Text("백엔드 서버 주소 (선택 · 비우면 24시간 GitHub 클라우드)") },
+                        placeholder = { Text("예: http://192.168.0.10:8080 또는 https://도메인") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
                     Button(
                         onClick = {
@@ -715,6 +751,7 @@ fun SettingsScreen(
                                     excludeOverseaNaver = excludeOversea,
                                     customExcludeKeywords = customExcl,
                                     karrotLocation = karrotLoc,
+                                    serverUrl = serverUrl.trim(),
                                 )
                             )
                         },

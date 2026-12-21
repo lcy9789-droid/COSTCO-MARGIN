@@ -185,6 +185,7 @@ data class AppSettings(
     val naverClientId: String = "",
     val naverClientSecret: String = "",
     val naverFetchMode: String = "web_direct",
+    val serverUrl: String = "",
 )
 
 data class RawCostcoItem(

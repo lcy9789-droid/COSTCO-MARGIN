@@ -627,6 +627,7 @@ class DaangnMarketClient:
         if not allow_live:
             return {
                 "found": False,
+                "daangn_fetch_ok": False,
                 "daangn_listing_count": 0,
                 "daangn_excluded_used_count": 0,
                 "daangn_total_listings": 0,
@@ -640,6 +641,7 @@ class DaangnMarketClient:
 
         res = self.fetch_raw_listings(query)
         articles = res.get("articles", [])
+        fetch_ok = bool(res.get("ok"))
         matched = match_daangn_market_prices(
             costco_name=costco_name,
             costco_brand=costco_brand,
@@ -647,6 +649,7 @@ class DaangnMarketClient:
             articles=articles,
             search_url=search_url,
         )
+        matched["daangn_fetch_ok"] = fetch_ok
         if matched["found"]:
             return matched
 
@@ -655,15 +658,19 @@ class DaangnMarketClient:
         short_q = " ".join(short_tokens)
         if res.get("ok") and not articles and short_q and short_q != query:
             res2 = self.fetch_raw_listings(short_q)
+            fetch_ok = fetch_ok or bool(res2.get("ok"))
             if res2.get("articles"):
-                return match_daangn_market_prices(
+                out2 = match_daangn_market_prices(
                     costco_name=costco_name,
                     costco_brand=costco_brand,
                     costco_price=costco_price,
                     articles=res2["articles"],
                     search_url=res2["search_url"],
                 )
+                out2["daangn_fetch_ok"] = True
+                return out2
 
+        matched["daangn_fetch_ok"] = fetch_ok
         return matched
 
 

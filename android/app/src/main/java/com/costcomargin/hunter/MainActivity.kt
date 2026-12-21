@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.costcomargin.hunter.data.NativePhotoHelper
 import com.costcomargin.hunter.ui.BrandColors
@@ -76,6 +77,11 @@ class MainActivity : ComponentActivity() {
                 CostcoMarginApp()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ViewModelProvider(this)[MainViewModel::class.java].onAppForeground()
     }
 }
 
@@ -206,7 +212,6 @@ fun CostcoMarginApp(vm: MainViewModel = viewModel()) {
                         onOpenExcluded = { vm.switchTab(MainTab.SETTINGS) },
                         onOpenProduct = vm::openProduct,
                         onToggleWatch = vm::toggleWatch,
-                        onTriggerLiveSync = { vm.runDirectLiveSync(refreshOnly = false) },
                         onQuickSnapshotSync = vm::runGitHubSnapshotSync,
                     )
                     MainTab.CALC -> QuickCalcScreen(
@@ -220,6 +225,7 @@ fun CostcoMarginApp(vm: MainViewModel = viewModel()) {
                         onRunFullLiveSync = { vm.runDirectLiveSync(refreshOnly = false) },
                         onRefreshPricesOnly = { vm.runDirectLiveSync(refreshOnly = true) },
                         onRunGitHubSnapshotSync = vm::runGitHubSnapshotSync,
+                        onRequestServerScrape = vm::runRemoteServerScrape,
                         onRunBulkImport = vm::runBulkImport,
                     )
                     MainTab.LEDGER -> LedgerScreen(

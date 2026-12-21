@@ -39,6 +39,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 
@@ -61,28 +63,44 @@ class MarginRepository(private val context: Context) {
     companion object {
         private const val GITHUB_SNAPSHOT_URL =
             "https://lcy9789-droid.github.io/COSTCO-MARGIN/data/snapshot.json"
+        private const val GITHUB_RAW_SNAPSHOT_URL =
+            "https://raw.githubusercontent.com/lcy9789-droid/COSTCO-MARGIN/main/docs/data/snapshot.json"
+        private const val AUTO_SYNC_MAX_AGE_MIN = 20L
     }
 
     suspend fun ensureSeeded(): Unit = withContext(Dispatchers.IO) {
-        if (db.countProducts() > 0) return@withContext
+        val hasAny = db.countProducts() > 0
+        val hasDaangn = db.countDaangnVerified() > 0
+        val alreadyV2Seeded = db.listSyncLogs(1).any { it.source == "seed_bundled_snapshot_v2" }
+        if (hasAny && (hasDaangn || alreadyV2Seeded)) return@withContext
         try {
             context.assets.open("seed_snapshot.json.gz").use { raw ->
                 GZIPInputStream(raw).bufferedReader(Charsets.UTF_8).use { br ->
                     val jsonStr = br.readText()
-                    importSnapshotJson(jsonStr, clearOld = false, logSource = "seed_bundled_snapshot")
+                    importSnapshotJson(jsonStr, clearOld = !hasAny, logSource = "seed_bundled_snapshot_v2")
                 }
             }
         } catch (_: Exception) {
         }
     }
 
+    fun shouldAutoSyncFromServer(): Boolean {
+        if (db.countProducts() == 0 || db.countDaangnVerified() == 0) return true
+        val latest = db.listSyncLogs(1).firstOrNull() ?: return true
+        if (latest.source.startsWith("seed_")) return true
+        val ts = latest.finishedAt.trim()
+        if (ts.isEmpty()) return true
+        val parsed = runCatching { OffsetDateTime.parse(ts) }.getOrNull() ?: return true
+        val elapsedMin = Duration.between(parsed.toInstant(), OffsetDateTime.now().toInstant()).toMinutes()
+        return elapsedMin >= AUTO_SYNC_MAX_AGE_MIN || elapsedMin < 0
+    }
+
     private fun importSnapshotJson(jsonStr: String, clearOld: Boolean, logSource: String): Int {
         val obj = JSONObject(jsonStr)
         val arr = obj.optJSONArray("products") ?: return 0
-        if (clearOld) {
-            db.clearUnwatchedNonManual()
-        }
+        if (arr.length() == 0) return 0
         val settings = db.getSettings()
+        val parsedProducts = ArrayList<Product>(arr.length())
         var profCount = 0
         var allowedCount = 0
         var excludedCount = 0
@@ -90,7 +108,7 @@ class MarginRepository(private val context: Context) {
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             val p = productFromSnapshotJson(item, settings)
-            db.upsertProduct(p)
+            parsedProducts.add(p)
             if (p.filterStatus == "allowed") {
                 allowedCount++
                 if (p.netProfit > 0) profCount++
@@ -98,25 +116,34 @@ class MarginRepository(private val context: Context) {
                 excludedCount++
             }
         }
+        if (parsedProducts.isEmpty()) return 0
+
+        if (clearOld) {
+            db.clearUnwatchedNonManual()
+        }
+        for (p in parsedProducts) {
+            db.upsertProduct(p)
+        }
 
         val logArr = obj.optJSONArray("sync_logs")
         val firstLog = logArr?.optJSONObject(0)
+        val genAt = obj.optString("generated_at", "").take(16).replace("T", " ")
         db.addSyncLog(
             SyncLogEntry(
                 source = logSource,
                 status = "success",
-                totalFetched = arr.length(),
+                totalFetched = parsedProducts.size,
                 allowedCount = allowedCount,
                 excludedCount = excludedCount,
                 matchedCount = profCount,
                 message = firstLog?.optString("message", "")?.ifBlank {
-                    "스냅샷 로드 완료 (${arr.length()}건 · 통과 ${allowedCount}건)"
-                } ?: "스냅샷 로드 완료 (${arr.length()}건 · 통과 ${allowedCount}건)",
+                    "서버 스냅샷 동기화 완료 (${parsedProducts.size}건 · 통과 ${allowedCount}건)"
+                } ?: "서버 스냅샷 동기화 완료 (${parsedProducts.size}건 · 통과 ${allowedCount}건${if (genAt.isNotBlank()) " · $genAt" else ""})",
                 startedAt = utcNowIso(),
                 finishedAt = utcNowIso(),
             )
         )
-        return arr.length()
+        return parsedProducts.size
     }
 
     private fun productFromSnapshotJson(o: JSONObject, settings: AppSettings): Product {
@@ -377,21 +404,86 @@ class MarginRepository(private val context: Context) {
         }
     }
 
-    suspend fun syncLatestSnapshotFromGitHub(): String = withContext(Dispatchers.IO) {
-        if (_syncProgress.value.running) return@withContext "이미 동기화 진행 중입니다."
-        _syncProgress.value = SyncProgress(running = true, stage = "snapshot", message = "최신 스냅샷 받는 중...")
-        try {
-            val (code, jsonStr) = HttpClients.fetchText(GITHUB_SNAPSHOT_URL).getOrThrow()
-            if (code != 200) throw IllegalStateException("HTTP $code")
-            val cnt = importSnapshotJson(jsonStr, clearOld = true, logSource = "github_instant_snapshot")
-            val msg = "최신 스냅샷 ${cnt}건 동기화 완료!"
-            _syncProgress.value = SyncProgress(running = false, stage = "done", current = cnt, total = cnt, message = msg)
-            msg
-        } catch (exc: Exception) {
-            val msg = "스냅샷 동기화 실패: ${exc.message}"
-            _syncProgress.value = SyncProgress(running = false, stage = "error", message = msg)
-            msg
+    suspend fun syncLatestSnapshotFromGitHub(): String =
+        syncLatestSnapshotFromServer(silent = false).getOrElse {
+            "서버 동기화 실패: ${it.message ?: "네트워크 오류"}"
         }
+
+    suspend fun syncLatestSnapshotFromServer(silent: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
+        if (_syncProgress.value.running) {
+            return@withContext Result.success("이미 동기화 진행 중입니다.")
+        }
+        val settings = db.getSettings()
+        val customBase = settings.serverUrl.trim().trimEnd('/')
+        val candidates = buildList {
+            if (customBase.startsWith("http://") || customBase.startsWith("https://")) {
+                add("$customBase/api/snapshot" to "custom_backend_server")
+            }
+            val bust = System.currentTimeMillis()
+            add("$GITHUB_SNAPSHOT_URL?t=$bust" to "github_cloud_server")
+            add("$GITHUB_RAW_SNAPSHOT_URL?t=$bust" to "github_raw_server")
+        }
+
+        if (!silent) {
+            _syncProgress.value = SyncProgress(running = true, stage = "snapshot", message = "서버에서 최신 시세 불러오는 중...")
+        }
+        var lastError: Throwable? = null
+        for ((url, sourceTag) in candidates) {
+            val fetched = HttpClients.fetchText(url)
+            if (fetched.isFailure) {
+                lastError = fetched.exceptionOrNull()
+                continue
+            }
+            val (code, jsonStr) = fetched.getOrThrow()
+            if (code != 200 || !jsonStr.trimStart().startsWith("{")) {
+                lastError = IllegalStateException("HTTP $code")
+                continue
+            }
+            val cnt = try {
+                importSnapshotJson(jsonStr, clearOld = true, logSource = sourceTag)
+            } catch (exc: Exception) {
+                lastError = exc
+                0
+            }
+            if (cnt > 0) {
+                val label = if (sourceTag == "custom_backend_server") "내 서버" else "클라우드 서버"
+                val msg = "☁️ $label 최신 시세 ${cnt}건 불러오기 완료!"
+                _syncProgress.value = SyncProgress(running = false, stage = "done", current = cnt, total = cnt, message = msg)
+                return@withContext Result.success(msg)
+            }
+        }
+        val errMsg = "서버 동기화 실패: ${lastError?.message ?: "응답 없음"}"
+        if (!silent) {
+            _syncProgress.value = SyncProgress(running = false, stage = "error", message = errMsg)
+        }
+        Result.failure(IllegalStateException(errMsg))
+    }
+
+    suspend fun triggerRemoteServerScrapeAndSync(): String = withContext(Dispatchers.IO) {
+        val customBase = db.getSettings().serverUrl.trim().trimEnd('/')
+        if (!customBase.startsWith("http://") && !customBase.startsWith("https://")) {
+            return@withContext syncLatestSnapshotFromGitHub()
+        }
+        if (_syncProgress.value.running) return@withContext "이미 동기화 진행 중입니다."
+        _syncProgress.value = SyncProgress(running = true, stage = "fetching_costco", message = "서버에 실시간 재수집 요청 중...")
+        val postRes = HttpClients.postJson(
+            url = "$customBase/api/sync",
+            jsonBody = """{"mode":"auto","async":true}""",
+            timeoutSec = 25L,
+        )
+        _syncProgress.value = SyncProgress(running = false, stage = "idle")
+        if (postRes.isFailure) {
+            return@withContext "서버 연결 실패: ${postRes.exceptionOrNull()?.message ?: "주소를 확인하세요"}"
+        }
+        val (code, _) = postRes.getOrThrow()
+        if (code in 200..299) {
+            val loaded = syncLatestSnapshotFromServer(silent = false)
+            return@withContext loaded.fold(
+                onSuccess = { "🖥️ 서버가 백그라운드 재수집을 시작했고, 현재 데이터를 불러왔습니다 ($it)" },
+                onFailure = { "🖥️ 서버가 백그라운드 재수집을 시작했습니다. 잠시 후 서버 불러오기를 눌러주세요." },
+            )
+        }
+        "서버 응답 오류 (HTTP $code)"
     }
 
     private fun evaluateAndMatchSingleItem(

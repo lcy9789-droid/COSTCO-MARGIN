@@ -18,8 +18,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
-fun utcNowIso(): String = ZonedDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME).take(25)
+fun utcNowIso(): String =
+    ZonedDateTime.now().truncatedTo(ChronoUnit.SECONDS).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
 
 /**
  * 로컬 Android SQLite 영구 저장소 (backend/db.py 1:1 이식).
@@ -191,6 +193,7 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "costco_margi
             autoUpdateEnabled = bool("auto_update_enabled", def.autoUpdateEnabled),
             autoUpdateIntervalMin = intVal("auto_update_interval_min", def.autoUpdateIntervalMin),
             costcoFetchCount = intVal("costco_fetch_count", def.costcoFetchCount),
+            serverUrl = str("server_url", def.serverUrl),
         )
     }
 
@@ -221,6 +224,7 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "costco_margi
             "auto_update_enabled" to s.autoUpdateEnabled.toString(),
             "auto_update_interval_min" to s.autoUpdateIntervalMin.toString(),
             "costco_fetch_count" to s.costcoFetchCount.toString(),
+            "server_url" to JSONObject.quote(s.serverUrl),
         )
         writableDatabase.beginTransaction()
         try {
@@ -240,6 +244,15 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "costco_margi
 
     fun countProducts(): Int = synchronized(dbLock) {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM products", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun countDaangnVerified(): Int = synchronized(dbLock) {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM products WHERE filter_status='allowed' AND COALESCE(daangn_listing_count, 0) > 0 AND COALESCE(daangn_min_price, 0) > 0",
+            null,
+        ).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
         }
     }

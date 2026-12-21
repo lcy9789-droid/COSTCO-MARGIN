@@ -103,7 +103,6 @@ fun DealsScreen(
     onOpenExcluded: () -> Unit,
     onOpenProduct: (Product) -> Unit,
     onToggleWatch: (Long) -> Unit,
-    onTriggerLiveSync: () -> Unit,
     onQuickSnapshotSync: () -> Unit,
 ) {
     LazyColumn(
@@ -114,6 +113,40 @@ fun DealsScreen(
         if (sync.running) {
             item {
                 SyncProgressCard(sync)
+            }
+        } else if (ui.isAutoSyncingServer) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BrandColors.NaverSoft,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "☁️ 서버에서 최신 시세를 자동으로 불러오는 중...",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0A4B25),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        ui.autoRelaxNotice?.let { noticeText ->
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BrandColors.AmberBg,
+                    border = BorderStroke(1.dp, BrandColors.AmberBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "ℹ️ $noticeText",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BrandColors.AmberCaution,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
 
@@ -254,29 +287,20 @@ fun DealsScreen(
                     val lastSyncAt = ui.summary.lastSync?.finishedAt?.take(16)?.replace("T", " ") ?: ""
                     if (lastSyncAt.isNotEmpty()) {
                         Text(
-                            text = "최근 갱신 $lastSyncAt",
+                            text = "서버 자동연동 · $lastSyncAt",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = onQuickSnapshotSync,
-                        enabled = !sync.running,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text("⚡ 1초동기화", fontSize = 11.5.sp)
-                    }
-                    Button(
-                        onClick = onTriggerLiveSync,
-                        enabled = !sync.running,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("폰 직접갱신", fontSize = 11.5.sp)
-                    }
+                Button(
+                    onClick = onQuickSnapshotSync,
+                    enabled = !sync.running && !ui.isAutoSyncingServer,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("서버 최신화", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
