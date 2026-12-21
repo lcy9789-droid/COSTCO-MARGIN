@@ -290,7 +290,7 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "costco_margi
             finalOfflineSrc = p.offlinePriceSource
         }
 
-        val finalStatus = if (existingManualOverride in setOf("allowed", "excluded")) {
+        val finalStatus = if (existingManualOverride == "allowed" || existingManualOverride == "excluded") {
             existingManualOverride!!
         } else {
             p.filterStatus

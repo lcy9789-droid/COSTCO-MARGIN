@@ -226,7 +226,7 @@ fun CostcoMarginApp(vm: MainViewModel = viewModel()) {
                         ui = ui,
                         onOpenProduct = vm::openProduct,
                         onToggleWatch = vm::toggleWatch,
-                        onAddLedger = vm::addLedgerEntry,
+                        onAddLedger = { n, b, t, q, ch -> vm.addLedgerEntry(n, b, t, q, ch) },
                         onMarkSold = vm::markLedgerSold,
                         onDeleteLedger = vm::deleteLedger,
                     )

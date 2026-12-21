@@ -718,7 +718,7 @@ class MarginRepository(private val context: Context) {
                 costcoUrl = prod.costcoUrl,
                 settings = settings,
             )
-            val finalStatus = if (prod.manualOverride in setOf("allowed", "excluded")) prod.manualOverride!! else dec.status
+            val finalStatus = if (prod.manualOverride == "allowed" || prod.manualOverride == "excluded") prod.manualOverride!! else dec.status
             if (finalStatus == "allowed") allowed++ else excluded++
 
             val legal = ComplianceEngine.evaluateLegalCompliance(
