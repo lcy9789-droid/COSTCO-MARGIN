@@ -115,10 +115,12 @@ class CostcoLiveClient {
                 url,
                 mapOf("Accept" to "application/json", "Accept-Language" to "ko-KR,ko;q=0.9"),
             )
-            val (code, body) = res.getOrElse {
+            if (res.isFailure) {
                 if (collected.isNotEmpty()) break
-                return FetchResult(false, "network_error", "코스트코 온라인몰 연결 실패 (${it.javaClass.simpleName})", emptyList())
+                val errName = res.exceptionOrNull()?.javaClass?.simpleName ?: "Exception"
+                return FetchResult(false, "network_error", "코스트코 온라인몰 연결 실패 ($errName)", emptyList())
             }
+            val (code, body) = res.getOrThrow()
             if (code in setOf(401, 403, 429, 503)) {
                 if (collected.isNotEmpty()) break
                 return FetchResult(false, "waf_blocked", "코스트코 온라인몰 접근 제한 (HTTP $code)", emptyList())
@@ -204,8 +206,9 @@ class NaverLiveClient(
             .build()
             .toString()
 
-        val mobRes = HttpClients.fetchText(mobUrl, mobileHeaders)
-        mobRes.onSuccess { (code, html) ->
+        val mobRes = HttpClients.fetchText(mobUrl, mobileHeaders).getOrNull()
+        if (mobRes != null) {
+            val (code, html) = mobRes
             if (code == 200) {
                 val items = NaverHtmlParser.parseNaverSearchHtml(html, excludeOverseaOverride)
                 if (items.isNotEmpty()) return true to items
@@ -219,8 +222,9 @@ class NaverLiveClient(
             .addQueryParameter("query", q)
             .build()
             .toString()
-        val pcRes = HttpClients.fetchText(pcUrl, pcHeaders)
-        pcRes.onSuccess { (code, html) ->
+        val pcRes = HttpClients.fetchText(pcUrl, pcHeaders).getOrNull()
+        if (pcRes != null) {
+            val (code, html) = pcRes
             if (code == 200) {
                 val items = NaverHtmlParser.parseNaverSearchHtml(html, excludeOverseaOverride)
                 if (items.isNotEmpty()) return true to items
@@ -344,18 +348,17 @@ class DaangnLiveClient {
                 .addQueryParameter("q", shortQ)
                 .build()
                 .toString()
-            HttpClients.fetchText(fullSUrl, headers).onSuccess { (c, h) ->
-                if (c == 200) {
-                    val arts2 = DaangnHtmlParser.parseDaangnSearchHtml(h)
-                    if (arts2.isNotEmpty()) {
-                        return DaangnHtmlParser.matchDaangnMarketPrices(
-                            costcoName = costcoName,
-                            costcoBrand = costcoBrand,
-                            costcoPrice = costcoPrice,
-                            articles = arts2,
-                            searchUrl = sUrl,
-                        )
-                    }
+            val shortPair = HttpClients.fetchText(fullSUrl, headers).getOrNull()
+            if (shortPair != null && shortPair.first == 200) {
+                val arts2 = DaangnHtmlParser.parseDaangnSearchHtml(shortPair.second)
+                if (arts2.isNotEmpty()) {
+                    return DaangnHtmlParser.matchDaangnMarketPrices(
+                        costcoName = costcoName,
+                        costcoBrand = costcoBrand,
+                        costcoPrice = costcoPrice,
+                        articles = arts2,
+                        searchUrl = sUrl,
+                    )
                 }
             }
         }
